@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.DistanceUnit
 import com.example.data.local.HazardReportEntity
 import com.example.data.local.OfflineRegionEntity
 import com.example.data.local.SavedPlaceEntity
@@ -10,6 +11,7 @@ import com.example.data.local.TripHistoryEntity
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.VeloWayDatabase
+import com.example.data.local.VoiceVerbosity
 import com.example.location.LiveLocationTracker
 import com.example.location.VoiceGuidanceManager
 import com.example.map.ComputedRoute
@@ -27,6 +29,7 @@ import com.example.map.OfflineRouter
 import com.example.map.PoiCategory
 import com.example.map.RouteStep
 import com.example.map.VehicleAvatar
+import com.example.map.WaypointStop
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -47,11 +51,30 @@ enum class NavPhase {
 
 enum class ActiveOverlay {
     NONE,
+    MENU,
     SEARCH,
     REPORT_HAZARD,
     OFFLINE_MAPS,
     HISTORY,
-    VEHICLE_PICKER
+    VEHICLE_PICKER,
+    ROUTE_STEPS
+}
+
+enum class RouteSheetTab {
+    STEPS,
+    STOPS_ETA,
+    HAZARDS
+}
+
+data class DroppedMapPin(
+    val latLon: LatLon,
+    val label: String,
+    val address: String
+)
+
+sealed interface MapPointInfoCard {
+    data object MyLocation : MapPointInfoCard
+    data class DroppedPinInfo(val pin: DroppedMapPin) : MapPointInfoCard
 }
 
 data class NavUiState(
@@ -66,6 +89,10 @@ data class NavUiState(
         anchorYFraction = 0.68f
     ),
     val isFollowingVehicle: Boolean = true,
+    val isManualBearing: Boolean = false,
+    val isRouteOverview: Boolean = false,
+    val isAutoZoomEnabled: Boolean = true,
+    val isManualZoomOverride: Boolean = false,
     val vehiclePosition: LatLon = LatLon(-7.2674, 112.7410),
     val vehicleBearingDeg: Float = 0f,
     val speedKmh: Int = 0,
@@ -87,6 +114,13 @@ data class NavUiState(
     val upcomingHazardAlert: HazardReportEntity? = null,
     val distanceToUpcomingHazardM: Int = 0,
     val activeOverlay: ActiveOverlay = ActiveOverlay.NONE,
+    val routeSheetInitialTab: RouteSheetTab = RouteSheetTab.STEPS,
+    val historyReturnToMenu: Boolean = false,
+    val droppedPin: DroppedMapPin? = null,
+    val activeInfoCard: MapPointInfoCard? = null,
+    val selectedPoiPreview: OfflinePoi? = null,
+    val waypoints: List<WaypointStop> = emptyList(),
+    val isPickingWaypoint: Boolean = false,
     val searchQuery: String = "",
     val selectedSearchCategory: String = "ALL",
     val pickingShortcutTag: String? = null,
@@ -132,6 +166,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     private var simJob: Job? = null
     private var searchJob: Job? = null
     private var lastToastJob: Job? = null
+    private var bearingAnimJob: Job? = null
+    private var cameraModeAnimJob: Job? = null
     private var tripStartTimeMs: Long = 0L
 
     init {
@@ -174,6 +210,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         LatLon(startNode.lat, startNode.lon)
                     } else state.vehiclePosition
 
+                    val isModeAnimating = cameraModeAnimJob?.isActive == true
                     state.copy(
                         preferences = prefs,
                         activePack = targetPack,
@@ -181,10 +218,14 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         camera = state.camera.copy(
                             centerLat = if (regionChanged) newPos.lat else state.camera.centerLat,
                             centerLon = if (regionChanged) newPos.lon else state.camera.centerLon,
-                            pitchDeg = if (prefs.is3DMode) {
+                            pitchDeg = if (isModeAnimating) {
+                                state.camera.pitchDeg
+                            } else if (prefs.is3DMode) {
                                 if (state.navPhase == NavPhase.IDLE) 54f else 58f
                             } else 0f,
-                            anchorYFraction = if (prefs.is3DMode) 0.68f else 0.50f
+                            anchorYFraction = if (isModeAnimating) {
+                                state.camera.anchorYFraction
+                            } else if (prefs.is3DMode) 0.68f else 0.50f
                         )
                     )
                 }
@@ -273,7 +314,13 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                             current.camera.copy(
                                 centerLat = gpsLatLon.lat,
                                 centerLon = gpsLatLon.lon,
-                                bearingDeg = if (current.preferences.is3DMode) resolvedBearing else 0f
+                                bearingDeg = if (current.isManualBearing) {
+                                    current.camera.bearingDeg
+                                } else if (current.preferences.is3DMode) {
+                                    resolvedBearing
+                                } else {
+                                    0f
+                                }
                             )
                         } else current.camera
                     )
@@ -296,7 +343,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         val smoothed = GeoMath.lerpAngle(current.vehicleBearingDeg, azimuth, 0.22f)
                         current.copy(
                             vehicleBearingDeg = smoothed,
-                            camera = if (current.isFollowingVehicle && current.preferences.is3DMode) {
+                            camera = if (current.isFollowingVehicle && current.preferences.is3DMode && !current.isManualBearing) {
                                 current.camera.copy(bearingDeg = smoothed)
                             } else current.camera
                         )
@@ -336,21 +383,43 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         val speedMps = (state.speedKmh.coerceAtLeast(28) / 3.6)
         val remSec = (remDist / speedMps).roundToInt()
 
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            val targetZoom = GeoMath.computeNavigationAutoZoom(
+                speedKmh = current.speedKmh,
+                distanceToTurnMeters = distToTurn,
+                nextManeuver = nextStep?.maneuver
+            )
+            val shouldAutoZoom = current.isFollowingVehicle &&
+                !current.isRouteOverview &&
+                current.isAutoZoomEnabled &&
+                !current.isManualZoomOverride
+            val nextZoom = if (shouldAutoZoom) {
+                (current.camera.zoom + (targetZoom - current.camera.zoom) * 0.32f).coerceIn(0.20f, 2.8f)
+            } else {
+                current.camera.zoom
+            }
+            current.copy(
                 activeStepIndex = closestIdx,
                 distanceToNextTurnMeters = distToTurn,
                 remainingDistanceMeters = remDist,
                 remainingDurationSeconds = remSec,
-                routeProgress = (1f - (remDist / route.totalDistanceMeters.coerceAtLeast(1.0)).toFloat()).coerceIn(0f, 1f)
+                routeProgress = (1f - (remDist / route.totalDistanceMeters.coerceAtLeast(1.0)).toFloat()).coerceIn(0f, 1f),
+                camera = current.camera.copy(zoom = nextZoom)
             )
         }
 
         if (nextStep != null && distToTurn < 140.0 && nextStep.maneuver != ManeuverType.STRAIGHT) {
+            val prefs = state.preferences
+            val distPhrase = if (prefs.distanceUnit == DistanceUnit.MILES) {
+                "${(distToTurn * 3.28084).roundToInt()} kaki"
+            } else {
+                "${distToTurn.roundToInt()} meter"
+            }
             voiceManager.speak(
-                text = "Dalam ${distToTurn.roundToInt()} meter, ${nextStep.instruction}",
+                text = "Dalam $distPhrase, ${nextStep.instruction}",
                 dedupeKey = "step_${closestIdx + 1}",
-                enabled = state.preferences.voiceEnabled
+                enabled = prefs.voiceVerbosity != VoiceVerbosity.MUTED,
+                speechRate = prefs.voiceSpeechRate
             )
         }
 
@@ -360,7 +429,12 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         } ?: 0.0
         if (minSegDist > 110.0) {
             showToast("Menghitung ulang rute offline...")
-            voiceManager.speak("Menghitung ulang rute", dedupeKey = "reroute", enabled = state.preferences.voiceEnabled)
+            voiceManager.speak(
+                "Menghitung ulang rute",
+                dedupeKey = "reroute",
+                enabled = state.preferences.voiceVerbosity != VoiceVerbosity.MUTED,
+                speechRate = state.preferences.voiceSpeechRate
+            )
             planRouteTo(dest, route.destinationName, route.destinationAddress, autoStart = true)
         }
 
@@ -368,11 +442,14 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onMapPan(dxPx: Float, dyPx: Float) {
+        bearingAnimJob?.cancel()
+        cameraModeAnimJob?.cancel()
         _uiState.update { state ->
             val proj = com.example.map.Projection3D(state.camera, 1080f, 2200f)
             val (dLat, dLon) = proj.screenPanToLatLonDelta(dxPx, dyPx)
             state.copy(
                 isFollowingVehicle = false,
+                isRouteOverview = false,
                 camera = state.camera.copy(
                     centerLat = state.camera.centerLat + dLat,
                     centerLon = state.camera.centerLon + dLon
@@ -383,39 +460,425 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onMapZoom(zoomFactor: Float) {
         _uiState.update { state ->
+            val manualOverride = if (state.navPhase == NavPhase.NAVIGATING && kotlin.math.abs(zoomFactor - 1f) > 0.005f) {
+                true
+            } else {
+                state.isManualZoomOverride
+            }
             state.copy(
+                isRouteOverview = if (kotlin.math.abs(zoomFactor - 1f) > 0.01f) false else state.isRouteOverview,
+                isManualZoomOverride = manualOverride,
                 camera = state.camera.copy(
-                    zoom = (state.camera.zoom * zoomFactor).coerceIn(0.42f, 2.8f)
+                    zoom = (state.camera.zoom * zoomFactor).coerceIn(0.20f, 2.8f)
                 )
             )
+        }
+    }
+
+    fun onMapRotate(rotationDeltaDeg: Float) {
+        if (kotlin.math.abs(rotationDeltaDeg) < 0.05f) return
+        bearingAnimJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                isManualBearing = true,
+                isRouteOverview = false,
+                camera = state.camera.copy(
+                    bearingDeg = GeoMath.normalizeAngle(state.camera.bearingDeg - rotationDeltaDeg)
+                )
+            )
+        }
+    }
+
+    fun toggleRouteOverview() {
+        val state = _uiState.value
+        val route = state.selectedRoute ?: return
+        if (state.navPhase != NavPhase.NAVIGATING) return
+
+        if (state.isRouteOverview) {
+            recenterCamera()
+            return
+        }
+
+        val pts = route.polyline + state.vehiclePosition
+        val minLat = pts.minOf { it.lat }
+        val maxLat = pts.maxOf { it.lat }
+        val minLon = pts.minOf { it.lon }
+        val maxLon = pts.maxOf { it.lon }
+        val midLat = (minLat + maxLat) / 2.0
+        val midLon = (minLon + maxLon) / 2.0
+
+        val spanNorthM = GeoMath.haversineMeters(LatLon(minLat, midLon), LatLon(maxLat, midLon)).toFloat()
+        val spanEastM = GeoMath.haversineMeters(LatLon(midLat, minLon), LatLon(midLat, maxLon)).toFloat()
+        val overviewZoom = minOf(
+            240f / spanEastM.coerceAtLeast(120f),
+            420f / spanNorthM.coerceAtLeast(180f)
+        ).coerceIn(0.20f, 1.25f)
+
+        bearingAnimJob?.cancel()
+        _uiState.update { current ->
+            current.copy(
+                isRouteOverview = true,
+                isFollowingVehicle = false,
+                isManualBearing = true,
+                camera = current.camera.copy(
+                    centerLat = midLat,
+                    centerLon = midLon,
+                    pitchDeg = 0f,
+                    anchorYFraction = 0.50f,
+                    zoom = overviewZoom
+                )
+            )
+        }
+        animateBearingTo(0f)
+        showToast("Menampilkan keseluruhan rute")
+    }
+
+    fun toggleAutoZoom() {
+        val state = _uiState.value
+        if (state.isManualZoomOverride && state.isAutoZoomEnabled) {
+            _uiState.update { it.copy(isManualZoomOverride = false) }
+            showToast("Auto-Zoom kecepatan diaktifkan kembali")
+            return
+        }
+        val next = !state.isAutoZoomEnabled
+        _uiState.update {
+            it.copy(
+                isAutoZoomEnabled = next,
+                isManualZoomOverride = false
+            )
+        }
+        showToast(if (next) "Auto-Zoom kecepatan aktif" else "Auto-Zoom kecepatan dimatikan")
+    }
+
+    fun onCompassClick() {
+        val state = _uiState.value
+        val distFromNorth = kotlin.math.abs(GeoMath.shortestAngleDelta(state.camera.bearingDeg, 0f))
+        if (distFromNorth > 1.5f) {
+            val lockNorthUp = state.preferences.is3DMode || state.navPhase == NavPhase.NAVIGATING
+            _uiState.update { it.copy(isManualBearing = lockNorthUp) }
+            animateBearingTo(0f)
+            showToast("Peta menghadap Utara")
+        } else if (state.preferences.is3DMode &&
+            kotlin.math.abs(GeoMath.shortestAngleDelta(state.vehicleBearingDeg, 0f)) > 1.5f
+        ) {
+            _uiState.update { it.copy(isManualBearing = false) }
+            animateBearingTo(state.vehicleBearingDeg)
+            showToast("Mengikuti arah kendaraan")
+        } else {
+            _uiState.update { it.copy(isManualBearing = false) }
+            animateBearingTo(0f)
+        }
+    }
+
+    private fun animateBearingTo(targetDeg: Float) {
+        bearingAnimJob?.cancel()
+        val startDeg = _uiState.value.camera.bearingDeg
+        val delta = GeoMath.shortestAngleDelta(startDeg, targetDeg)
+        if (kotlin.math.abs(delta) < 0.4f) {
+            _uiState.update {
+                it.copy(camera = it.camera.copy(bearingDeg = GeoMath.normalizeAngle(targetDeg)))
+            }
+            return
+        }
+        bearingAnimJob = viewModelScope.launch {
+            val steps = 14
+            for (i in 1..steps) {
+                val rawT = i / steps.toFloat()
+                val easedT = 1f - (1f - rawT) * (1f - rawT) * (1f - rawT)
+                val nextBearing = GeoMath.normalizeAngle(startDeg + delta * easedT)
+                _uiState.update { current ->
+                    current.copy(camera = current.camera.copy(bearingDeg = nextBearing))
+                }
+                delay(16L)
+            }
         }
     }
 
     fun recenterCamera() {
+        bearingAnimJob?.cancel()
+        cameraModeAnimJob?.cancel()
+        val state = _uiState.value
+        val targetBearing = if (state.preferences.is3DMode) state.vehicleBearingDeg else 0f
+        val targetPitch = if (state.preferences.is3DMode) {
+            if (state.navPhase == NavPhase.NAVIGATING) 60f else 56f
+        } else 0f
+        val targetAnchor = if (state.preferences.is3DMode) 0.68f else 0.50f
+        val targetZoom = if (state.navPhase == NavPhase.NAVIGATING && state.isAutoZoomEnabled) {
+            GeoMath.computeNavigationAutoZoom(
+                speedKmh = state.speedKmh,
+                distanceToTurnMeters = state.distanceToNextTurnMeters,
+                nextManeuver = state.nextStep?.maneuver
+            )
+        } else if (state.navPhase == NavPhase.NAVIGATING) {
+            1.18f
+        } else {
+            1.05f
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                isFollowingVehicle = true,
+                isManualBearing = false,
+                isRouteOverview = false,
+                isManualZoomOverride = false,
+                camera = current.camera.copy(
+                    centerLat = current.vehiclePosition.lat,
+                    centerLon = current.vehiclePosition.lon,
+                    pitchDeg = targetPitch,
+                    anchorYFraction = targetAnchor,
+                    zoom = targetZoom
+                )
+            )
+        }
+        animateBearingTo(targetBearing)
+    }
+
+    fun focusCameraOnStep(step: RouteStep) {
+        bearingAnimJob?.cancel()
         _uiState.update { state ->
             state.copy(
-                isFollowingVehicle = true,
+                activeOverlay = ActiveOverlay.NONE,
+                isFollowingVehicle = false,
+                isRouteOverview = false,
                 camera = state.camera.copy(
-                    centerLat = state.vehiclePosition.lat,
-                    centerLon = state.vehiclePosition.lon,
-                    bearingDeg = if (state.preferences.is3DMode) state.vehicleBearingDeg else 0f,
-                    zoom = if (state.navPhase == NavPhase.NAVIGATING) 1.18f else 1.05f
+                    centerLat = step.lat,
+                    centerLon = step.lon,
+                    zoom = 1.45f
+                )
+            )
+        }
+        showToast("${step.roadName} • ${step.instruction}")
+    }
+
+    fun focusCameraOnLocation(latLon: LatLon, label: String) {
+        bearingAnimJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                activeOverlay = ActiveOverlay.NONE,
+                isFollowingVehicle = false,
+                isRouteOverview = false,
+                camera = state.camera.copy(
+                    centerLat = latLon.lat,
+                    centerLon = latLon.lon,
+                    zoom = 1.45f
+                )
+            )
+        }
+        showToast(label)
+    }
+
+    fun openMyLocationInfo() {
+        val current = _uiState.value
+        val alreadyOpen = current.activeInfoCard is MapPointInfoCard.MyLocation
+        if (alreadyOpen) {
+            _uiState.update { it.copy(activeInfoCard = null) }
+            return
+        }
+        recenterCamera()
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.NONE,
+                selectedPoiPreview = null,
+                activeInfoCard = MapPointInfoCard.MyLocation
+            )
+        }
+    }
+
+    fun openDroppedPinInfo() {
+        val pin = _uiState.value.droppedPin ?: return
+        bearingAnimJob?.cancel()
+        cameraModeAnimJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.NONE,
+                selectedPoiPreview = null,
+                isFollowingVehicle = false,
+                isRouteOverview = false,
+                activeInfoCard = MapPointInfoCard.DroppedPinInfo(pin),
+                camera = it.camera.copy(
+                    centerLat = pin.latLon.lat,
+                    centerLon = pin.latLon.lon,
+                    zoom = it.camera.zoom.coerceAtLeast(1.18f)
                 )
             )
         }
     }
 
-    fun toggle3DMode() {
-        val next = !_uiState.value.preferences.is3DMode
-        viewModelScope.launch { prefsRepo.set3DMode(next) }
-        _uiState.update { state ->
-            state.copy(
-                camera = state.camera.copy(
-                    pitchDeg = if (next) 58f else 0f,
-                    bearingDeg = if (next) state.vehicleBearingDeg else 0f,
-                    anchorYFraction = if (next) 0.68f else 0.50f
+    fun dismissInfoCard() {
+        _uiState.update { it.copy(activeInfoCard = null) }
+    }
+
+    fun startRouteFromDroppedPin() {
+        val pin = (_uiState.value.activeInfoCard as? MapPointInfoCard.DroppedPinInfo)?.pin
+            ?: _uiState.value.droppedPin
+            ?: return
+        _uiState.update {
+            it.copy(
+                activeInfoCard = null,
+                selectedPoiPreview = null,
+                droppedPin = pin
+            )
+        }
+        planRouteTo(
+            destination = pin.latLon,
+            destinationName = pin.label,
+            destinationAddress = pin.address,
+            resetWaypoints = true
+        )
+    }
+
+    fun addDroppedPinAsWaypoint() {
+        val pin = (_uiState.value.activeInfoCard as? MapPointInfoCard.DroppedPinInfo)?.pin
+            ?: _uiState.value.droppedPin
+            ?: return
+        _uiState.update { it.copy(activeInfoCard = null) }
+        addWaypoint(
+            name = pin.label,
+            address = pin.address,
+            latLon = pin.latLon
+        )
+    }
+
+    fun toggleSaveActiveInfoLocation() {
+        val state = _uiState.value
+        val card = state.activeInfoCard ?: return
+        val targetPos: LatLon
+        val name: String
+        val address: String
+        val category: String
+        when (card) {
+            is MapPointInfoCard.MyLocation -> {
+                targetPos = state.vehiclePosition
+                name = if (state.currentRoadName.isNotBlank()) "Lokasi • ${state.currentRoadName}" else "Lokasi Saya"
+                address = "${GeoMath.formatCoordinates(targetPos)} • ${state.activePack.name}"
+                category = PoiCategory.HOME_WORK.name
+            }
+            is MapPointInfoCard.DroppedPinInfo -> {
+                targetPos = card.pin.latLon
+                name = card.pin.label
+                address = card.pin.address
+                category = PoiCategory.LANDMARK.name
+            }
+        }
+
+        val existing = state.savedPlaces.firstOrNull {
+            GeoMath.haversineMeters(LatLon(it.lat, it.lon), targetPos) < 45.0
+        }
+        val placeId = existing?.id ?: "pin_${(targetPos.lat * 10000).roundToInt()}_${(targetPos.lon * 10000).roundToInt()}"
+
+        viewModelScope.launch {
+            if (existing != null) {
+                val nextFav = !existing.isFavorite
+                db.savedPlaceDao().setFavorite(existing.id, nextFav)
+                showToast(
+                    if (nextFav) "Disimpan ke favorit: ${existing.name}"
+                    else "Dihapus dari favorit: ${existing.name}"
+                )
+            } else {
+                db.savedPlaceDao().upsert(
+                    SavedPlaceEntity(
+                        id = placeId,
+                        name = name,
+                        category = category,
+                        address = address,
+                        lat = targetPos.lat,
+                        lon = targetPos.lon,
+                        regionId = state.activePack.regionId,
+                        isFavorite = true,
+                        lastVisitedAt = System.currentTimeMillis()
+                    )
+                )
+                showToast("Lokasi disimpan ke favorit: $name")
+            }
+        }
+    }
+
+    fun notifyMessage(message: String) {
+        showToast(message)
+    }
+
+    fun onMapLongPress(rawLatLon: LatLon) {
+        bearingAnimJob?.cancel()
+        cameraModeAnimJob?.cancel()
+        simJob?.cancel()
+        val state = _uiState.value
+        val pack = state.activePack
+        val (roadName, _) = findNearestRoadInfo(pack, rawLatLon)
+        val coordText = GeoMath.formatCoordinates(rawLatLon)
+        val pinTitle = "Pin • $roadName"
+        val pinAddress = "$coordText • ${pack.name}"
+        val pin = DroppedMapPin(
+            latLon = rawLatLon,
+            label = pinTitle,
+            address = pinAddress
+        )
+
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.NONE,
+                isSimulatingDrive = false,
+                selectedPoiPreview = null,
+                isFollowingVehicle = false,
+                isRouteOverview = false,
+                droppedPin = pin,
+                activeInfoCard = MapPointInfoCard.DroppedPinInfo(pin),
+                camera = it.camera.copy(
+                    centerLat = rawLatLon.lat,
+                    centerLon = rawLatLon.lon,
+                    zoom = it.camera.zoom.coerceAtLeast(1.15f)
                 )
             )
+        }
+        showToast("Pin dijatuhkan di $roadName")
+    }
+
+    fun onInvalidMapLongPress() {
+        showToast("Tekan dan tahan pada area jalan atau peta")
+    }
+
+    fun toggle3DMode() {
+        bearingAnimJob?.cancel()
+        cameraModeAnimJob?.cancel()
+        val state = _uiState.value
+        val next = !state.preferences.is3DMode
+        viewModelScope.launch { prefsRepo.set3DMode(next) }
+
+        val startPitch = state.camera.pitchDeg
+        val targetPitch = if (next) {
+            if (state.navPhase == NavPhase.IDLE) 54f else 58f
+        } else 0f
+        val startAnchor = state.camera.anchorYFraction
+        val targetAnchor = if (next) 0.68f else 0.50f
+        val startBearing = state.camera.bearingDeg
+        val targetBearing = if (next) state.vehicleBearingDeg else 0f
+        val bearingDelta = GeoMath.shortestAngleDelta(startBearing, targetBearing)
+
+        _uiState.update {
+            it.copy(
+                isManualBearing = false,
+                preferences = it.preferences.copy(is3DMode = next)
+            )
+        }
+
+        cameraModeAnimJob = viewModelScope.launch {
+            val steps = 16
+            for (i in 1..steps) {
+                val rawT = i / steps.toFloat()
+                val easedT = 1f - (1f - rawT) * (1f - rawT) * (1f - rawT)
+                val nextPitch = startPitch + (targetPitch - startPitch) * easedT
+                val nextAnchor = startAnchor + (targetAnchor - startAnchor) * easedT
+                val nextBearing = GeoMath.normalizeAngle(startBearing + bearingDelta * easedT)
+                _uiState.update { current ->
+                    current.copy(
+                        camera = current.camera.copy(
+                            pitchDeg = nextPitch,
+                            anchorYFraction = nextAnchor,
+                            bearingDeg = nextBearing
+                        )
+                    )
+                }
+                delay(16L)
+            }
         }
     }
 
@@ -430,13 +893,62 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         showToast(if (next) "Panduan suara aktif" else "Panduan suara dibisukan")
     }
 
+    fun setDistanceUnit(unit: DistanceUnit) {
+        viewModelScope.launch { prefsRepo.setDistanceUnit(unit) }
+        showToast("Satuan diubah ke ${unit.shortLabel} (${unit.speedUnitLabel})")
+    }
+
+    fun setSpeedAlertTolerance(toleranceKmh: Int) {
+        viewModelScope.launch { prefsRepo.setSpeedAlertToleranceKmh(toleranceKmh) }
+        val unit = _uiState.value.preferences.distanceUnit
+        val displayTol = if (unit == DistanceUnit.MILES) (toleranceKmh * 0.621371).roundToInt() else toleranceKmh
+        showToast(
+            if (toleranceKmh == 0) "Peringatan kecepatan tepat di batas jalan"
+            else "Toleransi peringatan kecepatan: +$displayTol ${unit.speedUnitLabel}"
+        )
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setKeepScreenOn(enabled) }
+        showToast(if (enabled) "Layar tetap menyala saat navigasi aktif" else "Layar mengikuti batas waktu sistem")
+    }
+
+    fun setVoiceVerbosity(verbosity: VoiceVerbosity) {
+        viewModelScope.launch { prefsRepo.setVoiceVerbosity(verbosity) }
+        showToast("Panduan suara: ${verbosity.label}")
+    }
+
+    fun setVoiceSpeechRate(rate: Float) {
+        viewModelScope.launch { prefsRepo.setVoiceSpeechRate(rate) }
+    }
+
+    fun testVoiceGuidance() {
+        val prefs = _uiState.value.preferences
+        if (prefs.voiceVerbosity == VoiceVerbosity.MUTED) {
+            showToast("Aktifkan panduan suara terlebih dahulu untuk uji suara")
+            return
+        }
+        val sampleText = if (prefs.distanceUnit == DistanceUnit.MILES) {
+            "Contoh panduan suara VeloWay. Dalam 600 kaki, belok kanan ke Jalan Tunjungan."
+        } else {
+            "Contoh panduan suara VeloWay. Dalam 200 meter, belok kanan ke Jalan Tunjungan."
+        }
+        voiceManager.speak(
+            text = sampleText,
+            dedupeKey = "test_voice_${System.currentTimeMillis()}",
+            enabled = true,
+            speechRate = prefs.voiceSpeechRate
+        )
+        showToast("Memutar contoh panduan suara...")
+    }
+
     fun toggleAvoidHazards() {
         val next = !_uiState.value.preferences.avoidHazards
         viewModelScope.launch { prefsRepo.setAvoidHazards(next) }
         val route = _uiState.value.selectedRoute
         if (route != null && _uiState.value.navPhase == NavPhase.ROUTE_PREVIEW) {
             val dest = route.polyline.last()
-            planRouteTo(dest, route.destinationName, route.destinationAddress)
+            planRouteTo(dest, route.destinationName, route.destinationAddress, resetWaypoints = false)
         }
     }
 
@@ -455,7 +967,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 destination = dest,
                 destinationName = route.destinationName,
                 destinationAddress = route.destinationAddress,
-                autoStart = activePhase == NavPhase.NAVIGATING
+                autoStart = activePhase == NavPhase.NAVIGATING,
+                resetWaypoints = false
             )
             if (activePhase == NavPhase.NAVIGATING && wasSimulating) {
                 _uiState.value.selectedRoute?.let { recalculated ->
@@ -470,10 +983,42 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeOverlay = overlay,
+                activeInfoCard = if (overlay != ActiveOverlay.NONE) null else it.activeInfoCard,
+                routeSheetInitialTab = if (overlay == ActiveOverlay.ROUTE_STEPS) RouteSheetTab.STEPS else it.routeSheetInitialTab,
+                historyReturnToMenu = if (overlay == ActiveOverlay.HISTORY) false else it.historyReturnToMenu,
                 pickingShortcutTag = if (overlay == ActiveOverlay.SEARCH) it.pickingShortcutTag else null,
+                isPickingWaypoint = if (overlay == ActiveOverlay.SEARCH) it.isPickingWaypoint else false,
                 isOnlineSearchAvailable = if (overlay == ActiveOverlay.SEARCH) {
                     hybridSearchRepo.isNetworkAvailable()
                 } else it.isOnlineSearchAvailable
+            )
+        }
+    }
+
+    fun openRouteDetailsSheet(tab: RouteSheetTab = RouteSheetTab.STEPS) {
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.ROUTE_STEPS,
+                routeSheetInitialTab = tab
+            )
+        }
+    }
+
+    fun openHistoryFromMenu() {
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.HISTORY,
+                historyReturnToMenu = true
+            )
+        }
+    }
+
+    fun closeHistoryOverlay() {
+        _uiState.update {
+            val nextOverlay = if (it.historyReturnToMenu) ActiveOverlay.MENU else ActiveOverlay.NONE
+            it.copy(
+                activeOverlay = nextOverlay,
+                historyReturnToMenu = false
             )
         }
     }
@@ -483,6 +1028,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 activeOverlay = ActiveOverlay.SEARCH,
                 pickingShortcutTag = tag,
+                isPickingWaypoint = false,
                 selectedSearchCategory = "ALL",
                 isOnlineSearchAvailable = hybridSearchRepo.isNetworkAvailable()
             )
@@ -493,8 +1039,40 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pickingShortcutTag = null) }
     }
 
+    fun openWaypointPicker() {
+        if (_uiState.value.waypoints.size >= 3) {
+            showToast("Maksimal 3 pemberhentian singgah")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.SEARCH,
+                pickingShortcutTag = null,
+                isPickingWaypoint = true,
+                selectedSearchCategory = "ALL",
+                isOnlineSearchAvailable = hybridSearchRepo.isNetworkAvailable()
+            )
+        }
+    }
+
+    fun cancelWaypointPicker() {
+        _uiState.update {
+            it.copy(
+                isPickingWaypoint = false,
+                activeOverlay = ActiveOverlay.NONE
+            )
+        }
+    }
+
     fun closeOverlay() {
-        _uiState.update { it.copy(activeOverlay = ActiveOverlay.NONE, pickingShortcutTag = null) }
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.NONE,
+                historyReturnToMenu = false,
+                pickingShortcutTag = null,
+                isPickingWaypoint = false
+            )
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -584,6 +1162,15 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             closeOverlay()
             return
         }
+        if (_uiState.value.isPickingWaypoint) {
+            closeOverlay()
+            addWaypoint(
+                name = result.title,
+                address = result.subtitle,
+                latLon = LatLon(result.lat, result.lon)
+            )
+            return
+        }
         closeOverlay()
         viewModelScope.launch {
             val targetPos = LatLon(result.lat, result.lon)
@@ -625,6 +1212,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 showToast("Alamat ditemukan • Peta lokal offline dibuat di sekitar tujuan")
             }
 
+            _uiState.update { it.copy(droppedPin = null) }
             planRouteTo(
                 destination = targetPos,
                 destinationName = result.title,
@@ -719,11 +1307,133 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPoi(poi: OfflinePoi) {
         closeOverlay()
+        cameraModeAnimJob?.cancel()
+        bearingAnimJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedPoiPreview = poi,
+                activeInfoCard = null,
+                isFollowingVehicle = false,
+                isRouteOverview = false,
+                camera = it.camera.copy(
+                    centerLat = poi.lat,
+                    centerLon = poi.lon,
+                    zoom = it.camera.zoom.coerceAtLeast(1.18f)
+                )
+            )
+        }
+    }
+
+    fun dismissPoiPreview() {
+        _uiState.update { it.copy(selectedPoiPreview = null) }
+    }
+
+    fun startRouteFromPreviewedPoi() {
+        val poi = _uiState.value.selectedPoiPreview ?: return
+        _uiState.update {
+            it.copy(
+                selectedPoiPreview = null,
+                droppedPin = null
+            )
+        }
         planRouteTo(
             destination = LatLon(poi.lat, poi.lon),
             destinationName = poi.name,
-            destinationAddress = poi.address
+            destinationAddress = poi.address,
+            resetWaypoints = true
         )
+    }
+
+    fun addPreviewedPoiAsWaypoint() {
+        val poi = _uiState.value.selectedPoiPreview ?: return
+        _uiState.update { it.copy(selectedPoiPreview = null) }
+        addWaypoint(
+            name = poi.name,
+            address = poi.address,
+            latLon = LatLon(poi.lat, poi.lon)
+        )
+    }
+
+    fun toggleSavePreviewedPoi() {
+        val poi = _uiState.value.selectedPoiPreview ?: return
+        val placeId = "custom_poi_${poi.id}"
+        val existing = _uiState.value.savedPlaces.firstOrNull {
+            it.id == placeId || it.name.equals(poi.name, ignoreCase = true)
+        }
+        viewModelScope.launch {
+            if (existing != null) {
+                db.savedPlaceDao().setFavorite(existing.id, !existing.isFavorite)
+                showToast(
+                    if (!existing.isFavorite) "Disimpan ke favorit: ${poi.name}"
+                    else "Dihapus dari favorit: ${poi.name}"
+                )
+            } else {
+                db.savedPlaceDao().upsert(
+                    SavedPlaceEntity(
+                        id = placeId,
+                        name = poi.name,
+                        category = poi.category.name,
+                        address = poi.address,
+                        lat = poi.lat,
+                        lon = poi.lon,
+                        regionId = poi.regionId,
+                        isFavorite = true,
+                        lastVisitedAt = System.currentTimeMillis()
+                    )
+                )
+                showToast("Disimpan ke favorit: ${poi.name}")
+            }
+        }
+    }
+
+    fun addWaypoint(name: String, address: String, latLon: LatLon) {
+        val state = _uiState.value
+        val activeRoute = state.selectedRoute
+        if (activeRoute == null) {
+            planRouteTo(latLon, name, address, resetWaypoints = true)
+            return
+        }
+        if (state.waypoints.size >= 3) {
+            showToast("Maksimal 3 pemberhentian singgah")
+            return
+        }
+        val dest = activeRoute.polyline.lastOrNull() ?: return
+        val newStop = WaypointStop(
+            id = "wp_${UUID.randomUUID().toString().take(8)}",
+            name = name,
+            address = address,
+            latLon = latLon
+        )
+        val updatedWaypoints = state.waypoints + newStop
+        _uiState.update {
+            it.copy(
+                waypoints = updatedWaypoints,
+                isPickingWaypoint = false,
+                selectedPoiPreview = null
+            )
+        }
+        planRouteTo(
+            destination = dest,
+            destinationName = activeRoute.destinationName,
+            destinationAddress = activeRoute.destinationAddress,
+            resetWaypoints = false
+        )
+        showToast("Singgah ditambahkan: $name")
+    }
+
+    fun removeWaypoint(waypointId: String) {
+        val state = _uiState.value
+        val activeRoute = state.selectedRoute ?: return
+        val dest = activeRoute.polyline.lastOrNull() ?: return
+        val updatedWaypoints = state.waypoints.filterNot { it.id == waypointId }
+        _uiState.update { it.copy(waypoints = updatedWaypoints) }
+        planRouteTo(
+            destination = dest,
+            destinationName = activeRoute.destinationName,
+            destinationAddress = activeRoute.destinationAddress,
+            resetWaypoints = false
+        )
+        showToast("Pemberhentian dihapus")
     }
 
     fun selectSavedPlace(place: SavedPlaceEntity) {
@@ -733,7 +1443,17 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             closeOverlay()
             return
         }
+        if (_uiState.value.isPickingWaypoint) {
+            closeOverlay()
+            addWaypoint(
+                name = place.name,
+                address = place.address,
+                latLon = LatLon(place.lat, place.lon)
+            )
+            return
+        }
         closeOverlay()
+        _uiState.update { it.copy(droppedPin = null, selectedPoiPreview = null) }
         viewModelScope.launch {
             db.savedPlaceDao().markVisited(place.id, System.currentTimeMillis())
             val state = _uiState.value
@@ -772,7 +1492,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             planRouteTo(
                 destination = targetPos,
                 destinationName = place.name,
-                destinationAddress = place.address
+                destinationAddress = place.address,
+                resetWaypoints = true
             )
         }
     }
@@ -787,15 +1508,18 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         destination: LatLon,
         destinationName: String,
         destinationAddress: String,
-        autoStart: Boolean = false
+        autoStart: Boolean = false,
+        resetWaypoints: Boolean = true
     ) {
         val state = _uiState.value
         val pack = state.activePack
         val regionalHazards = state.hazards.filter { it.regionId == pack.regionId }
+        val activeWaypoints = if (resetWaypoints) emptyList() else state.waypoints
 
-        val routes = OfflineRouter.findRoutes(
+        val routes = OfflineRouter.findMultiStopRoutes(
             pack = pack,
             origin = state.vehiclePosition,
+            waypoints = activeWaypoints,
             destination = destination,
             destinationName = destinationName,
             destinationAddress = destinationAddress,
@@ -818,6 +1542,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 routeOptions = routes,
                 selectedRouteIndex = 0,
+                waypoints = activeWaypoints,
+                selectedPoiPreview = null,
+                activeInfoCard = null,
                 navPhase = if (autoStart) NavPhase.NAVIGATING else NavPhase.ROUTE_PREVIEW,
                 activeStepIndex = 0,
                 distanceToNextTurnMeters = primary.steps.firstOrNull()?.distanceToNextMeters ?: 0.0,
@@ -826,6 +1553,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 routeProgress = 0f,
                 vehicleBearingDeg = initialBearing,
                 isFollowingVehicle = true,
+                isManualBearing = false,
+                isRouteOverview = false,
+                isManualZoomOverride = false,
                 camera = it.camera.copy(
                     centerLat = if (autoStart) it.vehiclePosition.lat else (it.vehiclePosition.lat + destination.lat) / 2.0,
                     centerLon = if (autoStart) it.vehiclePosition.lon else (it.vehiclePosition.lon + destination.lon) / 2.0,
@@ -841,7 +1571,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             voiceManager.speak(
                 "Navigasi dimulai menuju $destinationName",
                 dedupeKey = "nav_start",
-                enabled = state.preferences.voiceEnabled
+                enabled = state.preferences.voiceVerbosity != VoiceVerbosity.MUTED,
+                speechRate = state.preferences.voiceSpeechRate
             )
         }
     }
@@ -873,6 +1604,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 activeStepIndex = 0,
                 routeProgress = 0f,
                 isFollowingVehicle = true,
+                isManualBearing = false,
+                isRouteOverview = false,
+                isManualZoomOverride = false,
                 vehicleBearingDeg = startBearing,
                 camera = it.camera.copy(
                     centerLat = it.vehiclePosition.lat,
@@ -889,7 +1623,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         voiceManager.speak(
             if (simulateDrive) "Mode simulasi dimulai. $firstInst" else "Navigasi dimulai. $firstInst",
             dedupeKey = "start_nav_${route.destinationName}",
-            enabled = state.preferences.voiceEnabled
+            enabled = state.preferences.voiceVerbosity != VoiceVerbosity.MUTED,
+            speechRate = state.preferences.voiceSpeechRate
         )
 
         if (simulateDrive) {
@@ -940,6 +1675,16 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
 
                 _uiState.update { current ->
                     val smoothBearing = GeoMath.lerpAngle(current.vehicleBearingDeg, targetBearing, 0.25f)
+                    val targetAutoZoom = GeoMath.computeNavigationAutoZoom(
+                        speedKmh = speedKmh,
+                        distanceToTurnMeters = distToTurn,
+                        nextManeuver = nextStep?.maneuver
+                    )
+                    val shouldAutoZoom = current.isFollowingVehicle &&
+                        !current.isRouteOverview &&
+                        current.isAutoZoomEnabled &&
+                        !current.isManualZoomOverride
+
                     current.copy(
                         vehiclePosition = currentPos,
                         vehicleBearingDeg = smoothBearing,
@@ -951,21 +1696,39 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         remainingDistanceMeters = remDist,
                         remainingDurationSeconds = remSec,
                         routeProgress = (traveledDist / totalDist).toFloat().coerceIn(0f, 1f),
-                        camera = if (current.isFollowingVehicle) {
+                        camera = if (current.isFollowingVehicle && !current.isRouteOverview) {
                             current.camera.copy(
                                 centerLat = lat,
                                 centerLon = lon,
-                                bearingDeg = if (current.preferences.is3DMode) smoothBearing else 0f
+                                bearingDeg = if (current.isManualBearing) {
+                                    current.camera.bearingDeg
+                                } else if (current.preferences.is3DMode) {
+                                    smoothBearing
+                                } else {
+                                    0f
+                                },
+                                zoom = if (shouldAutoZoom) {
+                                    (current.camera.zoom + (targetAutoZoom - current.camera.zoom) * 0.14f).coerceIn(0.20f, 2.8f)
+                                } else {
+                                    current.camera.zoom
+                                }
                             )
                         } else current.camera
                     )
                 }
 
                 if (nextStep != null && distToTurn in 40.0..120.0 && nextStep.maneuver != ManeuverType.STRAIGHT) {
+                    val prefs = _uiState.value.preferences
+                    val distPhrase = if (prefs.distanceUnit == DistanceUnit.MILES) {
+                        "${(distToTurn * 3.28084).roundToInt()} kaki"
+                    } else {
+                        "${distToTurn.roundToInt()} meter"
+                    }
                     voiceManager.speak(
-                        text = "Dalam ${distToTurn.roundToInt()} meter, ${nextStep.instruction}",
+                        text = "Dalam $distPhrase, ${nextStep.instruction}",
                         dedupeKey = "sim_step_${currentSeg + 1}",
-                        enabled = _uiState.value.preferences.voiceEnabled
+                        enabled = prefs.voiceVerbosity != VoiceVerbosity.MUTED,
+                        speechRate = prefs.voiceSpeechRate
                     )
                 }
 
@@ -1002,7 +1765,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         voiceManager.speak(
             "Anda telah tiba di ${route.destinationName}",
             dedupeKey = "arrived_${route.destinationName}",
-            enabled = _uiState.value.preferences.voiceEnabled
+            enabled = _uiState.value.preferences.voiceVerbosity != VoiceVerbosity.MUTED,
+            speechRate = _uiState.value.preferences.voiceSpeechRate
         )
 
         _uiState.update {
@@ -1021,6 +1785,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopNavigation() {
         simJob?.cancel()
+        cameraModeAnimJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 navPhase = NavPhase.IDLE,
@@ -1028,10 +1793,18 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 routeOptions = emptyList(),
                 selectedRouteIndex = 0,
                 activeStepIndex = 0,
+                waypoints = emptyList(),
+                isPickingWaypoint = false,
+                selectedPoiPreview = null,
+                activeInfoCard = null,
                 speedKmh = if (state.hasRealGpsFix) state.speedKmh else 0,
                 upcomingHazardAlert = null,
+                droppedPin = null,
                 routeProgress = 0f,
                 isFollowingVehicle = true,
+                isManualBearing = false,
+                isRouteOverview = false,
+                isManualZoomOverride = false,
                 camera = state.camera.copy(
                     centerLat = state.vehiclePosition.lat,
                     centerLon = state.vehiclePosition.lon,
@@ -1069,7 +1842,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         voiceManager.speak(
             "Terima kasih, laporan ${type.label} telah ditambahkan",
             dedupeKey = "rep_${report.id}",
-            enabled = state.preferences.voiceEnabled
+            enabled = state.preferences.voiceVerbosity == VoiceVerbosity.FULL,
+            speechRate = state.preferences.voiceSpeechRate
         )
     }
 
@@ -1123,6 +1897,11 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     navPhase = NavPhase.IDLE,
                     isSimulatingDrive = false,
                     routeOptions = emptyList(),
+                    waypoints = emptyList(),
+                    isPickingWaypoint = false,
+                    selectedPoiPreview = null,
+                    droppedPin = null,
+                    activeInfoCard = null,
                     isFollowingVehicle = true,
                     activeOverlay = ActiveOverlay.NONE,
                     camera = it.camera.copy(
@@ -1153,7 +1932,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     voiceManager.speak(
                         "${hazardType.speakPhrase} di ${hazard.roadName}",
                         dedupeKey = "hz_alert_${hazard.id}",
-                        enabled = state.preferences.voiceEnabled
+                        enabled = state.preferences.voiceVerbosity == VoiceVerbosity.FULL,
+                        speechRate = state.preferences.voiceSpeechRate
                     )
                 }
             }

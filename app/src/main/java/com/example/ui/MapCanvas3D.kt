@@ -29,7 +29,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -54,6 +56,7 @@ import com.example.map.ProjectedPoint
 import com.example.map.Projection3D
 import com.example.map.RoadClass
 import com.example.map.VehicleAvatar
+import com.example.map.WaypointStop
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.HazardRed
 import com.example.ui.theme.NavMapPalette
@@ -78,14 +81,23 @@ fun MapCanvas3D(
     routeOptions: List<ComputedRoute>,
     selectedRouteIndex: Int,
     hazards: List<HazardReportEntity>,
+    droppedPin: DroppedMapPin? = null,
+    waypoints: List<WaypointStop> = emptyList(),
+    selectedPoiId: String? = null,
     onPan: (Float, Float) -> Unit,
     onZoom: (Float) -> Unit,
+    onRotate: (Float) -> Unit,
     onPoiTapped: (OfflinePoi) -> Unit,
     onHazardTapped: (HazardReportEntity) -> Unit,
+    onDroppedPinTapped: () -> Unit = {},
+    onVehicleTapped: () -> Unit = {},
+    onMapLongPress: (LatLon) -> Unit = {},
+    onInvalidLongPress: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = VeloWayTheme.mapPalette
     val textMeasurer = rememberTextMeasurer()
+    val haptic = LocalHapticFeedback.current
     val busMarkerBitmap = ImageBitmap.imageResource(id = R.drawable.bus_marker_top)
     var canvasSize by remember { mutableStateOf(IntSize(1080, 2200)) }
 
@@ -124,7 +136,10 @@ fun MapCanvas3D(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
+                detectTransformGestures { _, pan, zoom, rotation ->
+                    if (kotlin.math.abs(rotation) > 0.05f) {
+                        onRotate(rotation)
+                    }
                     if (zoom != 1f) {
                         onZoom(zoom)
                     }
@@ -133,26 +148,56 @@ fun MapCanvas3D(
                     }
                 }
             }
-            .pointerInput(pack.regionId, camera, regionalHazards) {
-                detectTapGestures { tapOffset ->
-                    val proj = Projection3D(camera, size.width.toFloat(), size.height.toFloat())
-                    val tappedHazard = regionalHazards.firstOrNull { hz ->
-                        val p = proj.project(hz.lat, hz.lon, 10f) ?: return@firstOrNull false
-                        hypot((p.x - tapOffset.x).toDouble(), (p.y - tapOffset.y).toDouble()) < 54.0
-                    }
-                    if (tappedHazard != null) {
-                        onHazardTapped(tappedHazard)
-                        return@detectTapGestures
-                    }
+            .pointerInput(pack.regionId, camera, regionalHazards, droppedPin, vehiclePosition) {
+                detectTapGestures(
+                    onLongPress = { tapOffset ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val proj = Projection3D(camera, size.width.toFloat(), size.height.toFloat())
+                        val picked = proj.unprojectScreenToLatLon(tapOffset.x, tapOffset.y)
+                        if (picked != null) {
+                            onMapLongPress(picked)
+                        } else {
+                            onInvalidLongPress()
+                        }
+                    },
+                    onTap = { tapOffset ->
+                        val proj = Projection3D(camera, size.width.toFloat(), size.height.toFloat())
+                        droppedPin?.let { pin ->
+                            val pinScreen = proj.project(pin.latLon.lat, pin.latLon.lon, 10f)
+                            if (pinScreen != null &&
+                                hypot((pinScreen.x - tapOffset.x).toDouble(), (pinScreen.y - tapOffset.y).toDouble()) < 62.0
+                            ) {
+                                onDroppedPinTapped()
+                                return@detectTapGestures
+                            }
+                        }
 
-                    val tappedPoi = pack.pois.firstOrNull { poi ->
-                        val p = proj.project(poi.lat, poi.lon, 6f) ?: return@firstOrNull false
-                        hypot((p.x - tapOffset.x).toDouble(), (p.y - tapOffset.y).toDouble()) < 62.0
+                        val tappedHazard = regionalHazards.firstOrNull { hz ->
+                            val p = proj.project(hz.lat, hz.lon, 10f) ?: return@firstOrNull false
+                            hypot((p.x - tapOffset.x).toDouble(), (p.y - tapOffset.y).toDouble()) < 54.0
+                        }
+                        if (tappedHazard != null) {
+                            onHazardTapped(tappedHazard)
+                            return@detectTapGestures
+                        }
+
+                        val tappedPoi = pack.pois.firstOrNull { poi ->
+                            val p = proj.project(poi.lat, poi.lon, 6f) ?: return@firstOrNull false
+                            hypot((p.x - tapOffset.x).toDouble(), (p.y - tapOffset.y).toDouble()) < 62.0
+                        }
+                        if (tappedPoi != null) {
+                            onPoiTapped(tappedPoi)
+                            return@detectTapGestures
+                        }
+
+                        val vehScreen = proj.project(vehiclePosition.lat, vehiclePosition.lon, 4f)
+                        if (vehScreen != null &&
+                            hypot((vehScreen.x - tapOffset.x).toDouble(), (vehScreen.y - tapOffset.y).toDouble()) < 64.0
+                        ) {
+                            onVehicleTapped()
+                        }
                     }
-                    if (tappedPoi != null) {
-                        onPoiTapped(tappedPoi)
-                    }
-                }
+                )
             }
     ) {
         canvasSize = IntSize(size.width.toInt(), size.height.toInt())
@@ -216,9 +261,21 @@ fun MapCanvas3D(
                 isSelected = true,
                 chevronPhase = chevronPhase
             )
-            activeRoute.polyline.lastOrNull()?.let { dest ->
-                drawDestinationPin(dest, projection, pulseProgress)
+            if (droppedPin == null) {
+                activeRoute.polyline.lastOrNull()?.let { dest ->
+                    drawDestinationPin(dest, projection, pulseProgress)
+                }
             }
+        }
+
+        // 5b. Multi-stop Waypoint Markers
+        waypoints.forEachIndexed { idx, stop ->
+            drawWaypointPin(stop, idx + 1, projection, textMeasurer)
+        }
+
+        // 5c. Long-press Dropped Pin Marker
+        droppedPin?.let { pin ->
+            drawDroppedPin(pin, projection, pulseProgress, textMeasurer)
         }
 
         // 6. Depth-Sorted 3D Extruded Buildings
@@ -237,7 +294,14 @@ fun MapCanvas3D(
 
         // 8. Offline POI Pins
         pack.pois.forEach { poi ->
-            drawPoiMarker(poi, projection, palette, textMeasurer)
+            drawPoiMarker(
+                poi = poi,
+                projection = projection,
+                palette = palette,
+                textMeasurer = textMeasurer,
+                isSelected = poi.id == selectedPoiId,
+                pulseProgress = pulseProgress
+            )
         }
 
         // 9. Floating 3D Hazard Reports
@@ -595,10 +659,12 @@ private fun DrawScope.drawPoiMarker(
     poi: OfflinePoi,
     projection: Projection3D,
     palette: NavMapPalette,
-    textMeasurer: TextMeasurer
+    textMeasurer: TextMeasurer,
+    isSelected: Boolean = false,
+    pulseProgress: Float = 0f
 ) {
     val p = projection.project(poi.lat, poi.lon, 6f) ?: return
-    if (p.scale < 0.42f || p.x < 30f || p.x > size.width - 30f || p.y < 90f || p.y > size.height - 150f) {
+    if (!isSelected && (p.scale < 0.42f || p.x < 30f || p.x > size.width - 30f || p.y < 90f || p.y > size.height - 150f)) {
         return
     }
     val badgeColor = when (poi.category) {
@@ -608,34 +674,46 @@ private fun DrawScope.drawPoiMarker(
         com.example.map.PoiCategory.STATION -> PoliceBlue
         else -> NeonMint
     }
+    if (isSelected) {
+        drawCircle(
+            color = badgeColor.copy(alpha = (1f - pulseProgress) * 0.52f),
+            radius = 18f + pulseProgress * 22f,
+            center = Offset(p.x, p.y)
+        )
+        drawCircle(
+            color = badgeColor,
+            radius = 16.5f,
+            center = Offset(p.x, p.y)
+        )
+    }
     drawCircle(
         color = Color.Black.copy(alpha = 0.3f),
-        radius = 13f,
+        radius = if (isSelected) 15f else 13f,
         center = Offset(p.x, p.y + 4f)
     )
     drawCircle(
         color = Color.White,
-        radius = 12f,
+        radius = if (isSelected) 14.5f else 12f,
         center = Offset(p.x, p.y)
     )
     drawCircle(
         color = badgeColor,
-        radius = 8.5f,
+        radius = if (isSelected) 10.5f else 8.5f,
         center = Offset(p.x, p.y)
     )
 
-    if (p.scale > 0.78f) {
+    if (p.scale > 0.78f || isSelected) {
         val layout = textMeasurer.measure(
             text = poi.name,
             style = TextStyle(
                 fontFamily = PlusJakartaSansFamily,
-                fontSize = 10.sp,
+                fontSize = if (isSelected) 11.sp else 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = palette.streetLabelText
             )
         )
         val bx = p.x - layout.size.width / 2f - 6f
-        val by = p.y - 34f
+        val by = p.y - (if (isSelected) 40f else 34f)
         drawRoundRect(
             color = palette.streetLabelBg,
             topLeft = Offset(bx, by),
@@ -733,6 +811,105 @@ private fun DrawScope.drawDestinationPin(
     drawCircle(color = Color.White, radius = 18f, center = Offset(top.x, top.y))
     drawCircle(color = NeonMint, radius = 13f, center = Offset(top.x, top.y))
     drawCircle(color = Color.White, radius = 5f, center = Offset(top.x, top.y))
+}
+
+private fun DrawScope.drawWaypointPin(
+    stop: WaypointStop,
+    number: Int,
+    projection: Projection3D,
+    textMeasurer: TextMeasurer
+) {
+    val base = projection.project(stop.latLon.lat, stop.latLon.lon, 0f) ?: return
+    val top = projection.project(stop.latLon.lat, stop.latLon.lon, 24f) ?: return
+
+    drawCircle(color = AmberAlert, radius = 7.5f, center = Offset(base.x, base.y))
+    drawLine(
+        color = Color.White,
+        start = Offset(base.x, base.y),
+        end = Offset(top.x, top.y),
+        strokeWidth = 3.8f,
+        cap = StrokeCap.Round
+    )
+    drawCircle(color = Color.White, radius = 16.5f, center = Offset(top.x, top.y))
+    drawCircle(color = AmberAlert, radius = 13f, center = Offset(top.x, top.y))
+
+    val numLayout = textMeasurer.measure(
+        text = "$number",
+        style = TextStyle(
+            fontFamily = SpaceGroteskFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.Black
+        )
+    )
+    drawText(
+        numLayout,
+        topLeft = Offset(top.x - numLayout.size.width / 2f, top.y - numLayout.size.height / 2f)
+    )
+}
+
+private fun DrawScope.drawDroppedPin(
+    pin: DroppedMapPin,
+    projection: Projection3D,
+    pulseProgress: Float,
+    textMeasurer: TextMeasurer
+) {
+    val base = projection.project(pin.latLon.lat, pin.latLon.lon, 0f) ?: return
+    val top = projection.project(pin.latLon.lat, pin.latLon.lon, 34f) ?: return
+
+    // Expanding ground target ring
+    drawCircle(
+        color = HazardRed.copy(alpha = (1f - pulseProgress) * 0.45f),
+        radius = 18f + pulseProgress * 32f,
+        center = Offset(base.x, base.y)
+    )
+    drawCircle(
+        color = HazardRed.copy(alpha = 0.85f),
+        radius = 8.5f,
+        center = Offset(base.x, base.y)
+    )
+    drawLine(
+        color = Color.White,
+        start = Offset(base.x, base.y),
+        end = Offset(top.x, top.y),
+        strokeWidth = 4.5f,
+        cap = StrokeCap.Round
+    )
+    drawCircle(color = Color.White, radius = 20f, center = Offset(top.x, top.y))
+    drawCircle(color = HazardRed, radius = 15f, center = Offset(top.x, top.y))
+    drawCircle(color = Color.White, radius = 5.5f, center = Offset(top.x, top.y))
+
+    // Label pill above the pin
+    val layout = textMeasurer.measure(
+        text = pin.label,
+        style = TextStyle(
+            fontFamily = PlusJakartaSansFamily,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
+    )
+    val pillW = layout.size.width + 20f
+    val pillH = layout.size.height + 10f
+    val pillLeft = (top.x - pillW / 2f).coerceIn(12f, (size.width - pillW - 12f).coerceAtLeast(12f))
+    val pillTop = (top.y - 26f - pillH).coerceAtLeast(12f)
+    drawRoundRect(
+        color = Color(0xE6111827),
+        topLeft = Offset(pillLeft, pillTop),
+        size = Size(pillW, pillH),
+        cornerRadius = CornerRadius(14f, 14f)
+    )
+    drawRoundRect(
+        color = HazardRed.copy(alpha = 0.85f),
+        topLeft = Offset(pillLeft, pillTop),
+        size = Size(pillW, pillH),
+        cornerRadius = CornerRadius(14f, 14f),
+        style = Stroke(width = 1.8f)
+    )
+    drawText(
+        textLayoutResult = layout,
+        topLeft = Offset(pillLeft + 10f, pillTop + 5f)
+    )
 }
 
 private fun DrawScope.drawVehicleAvatar3D(

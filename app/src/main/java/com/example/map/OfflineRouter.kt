@@ -61,22 +61,39 @@ object OfflineRouter {
                 it.isPassableBy(vehicleAvatar) && (it.fromId == startNode.id || it.toId == startNode.id)
             }?.roadName ?: "Jalan Utama"
             val duration = (directDist / 8.0).roundToInt().coerceAtLeast(15)
+            val directPolyline = listOf(origin, destination)
+            val directHazards = detectHazardsAlongPolyline(directPolyline, hazards)
+            val avoidedDirect = (hazards.size - directHazards.size).coerceAtLeast(0)
             return listOf(
                 ComputedRoute(
                     id = "route_direct",
                     label = "Rute Langsung",
                     destinationName = destinationName,
                     destinationAddress = destinationAddress,
-                    polyline = listOf(origin, destination),
+                    polyline = directPolyline,
                     steps = listOf(
                         RouteStep(0, origin.lat, origin.lon, ManeuverType.START, roadName, directDist, 40, "Menuju $destinationName melalui $roadName"),
                         RouteStep(1, destination.lat, destination.lon, ManeuverType.ARRIVE, roadName, 0.0, 40, "Anda telah tiba di $destinationName")
                     ),
                     totalDistanceMeters = directDist,
                     estimatedDurationSeconds = duration,
-                    avoidsHazardCount = 0,
+                    avoidsHazardCount = avoidedDirect,
                     accessSummary = accessSummaryFor(vehicleAvatar, usesAlley = false),
-                    usesAlleyShortcut = false
+                    usesAlleyShortcut = false,
+                    stopEtas = listOf(
+                        RouteStopEta(
+                            stopOrder = 1,
+                            name = destinationName,
+                            address = destinationAddress,
+                            latLon = destination,
+                            isFinalDestination = true,
+                            legDistanceMeters = directDist,
+                            legDurationSeconds = duration,
+                            cumulativeDistanceMeters = directDist,
+                            cumulativeDurationSeconds = duration
+                        )
+                    ),
+                    routeHazards = directHazards
                 )
             )
         }
@@ -131,6 +148,197 @@ object OfflineRouter {
         } else null
 
         return listOfNotNull(primary, alternate)
+    }
+
+    fun findMultiStopRoutes(
+        pack: OfflineCityVectorPack,
+        origin: LatLon,
+        waypoints: List<WaypointStop>,
+        destination: LatLon,
+        destinationName: String,
+        destinationAddress: String,
+        hazards: List<HazardReportEntity>,
+        avoidHazards: Boolean,
+        vehicleAvatar: VehicleAvatar = VehicleAvatar.CAR
+    ): List<ComputedRoute> {
+        if (waypoints.isEmpty()) {
+            return findRoutes(
+                pack = pack,
+                origin = origin,
+                destination = destination,
+                destinationName = destinationName,
+                destinationAddress = destinationAddress,
+                hazards = hazards,
+                avoidHazards = avoidHazards,
+                vehicleAvatar = vehicleAvatar
+            )
+        }
+
+        val points = listOf(origin) + waypoints.map { it.latLon } + listOf(destination)
+        val targetNames = waypoints.map { it.name } + listOf(destinationName)
+        val targetAddresses = waypoints.map { it.address } + listOf(destinationAddress)
+
+        val legOptions = mutableListOf<List<ComputedRoute>>()
+        for (i in 0 until points.lastIndex) {
+            val legRoutes = findRoutes(
+                pack = pack,
+                origin = points[i],
+                destination = points[i + 1],
+                destinationName = targetNames[i],
+                destinationAddress = targetAddresses[i],
+                hazards = hazards,
+                avoidHazards = avoidHazards,
+                vehicleAvatar = vehicleAvatar
+            )
+            if (legRoutes.isEmpty()) return emptyList()
+            legOptions += legRoutes
+        }
+
+        val primaryLegs = legOptions.map { it.first() }
+        val primaryStitched = stitchRouteLegs(
+            id = "route_multistop_primary",
+            label = "Rute ${waypoints.size + 1} Pemberhentian",
+            legRoutes = primaryLegs,
+            waypoints = waypoints,
+            destination = destination,
+            destinationName = destinationName,
+            destinationAddress = destinationAddress,
+            hazards = hazards,
+            isAlternate = false
+        ) ?: return emptyList()
+
+        // Build an alternate route if any leg offers an alternate path
+        val altLegIdx = legOptions.indexOfFirst { it.size > 1 }
+        val altStitched = if (altLegIdx >= 0) {
+            val altLegs = legOptions.mapIndexed { idx, opts ->
+                if (idx == altLegIdx) opts[1] else opts.first()
+            }
+            stitchRouteLegs(
+                id = "route_multistop_alt",
+                label = "Alternatif Singgah",
+                legRoutes = altLegs,
+                waypoints = waypoints,
+                destination = destination,
+                destinationName = destinationName,
+                destinationAddress = destinationAddress,
+                hazards = hazards,
+                isAlternate = true
+            )?.takeIf { it.polyline != primaryStitched.polyline }
+        } else null
+
+        return listOfNotNull(primaryStitched, altStitched)
+    }
+
+    private fun stitchRouteLegs(
+        id: String,
+        label: String,
+        legRoutes: List<ComputedRoute>,
+        waypoints: List<WaypointStop>,
+        destination: LatLon,
+        destinationName: String,
+        destinationAddress: String,
+        hazards: List<HazardReportEntity>,
+        isAlternate: Boolean
+    ): ComputedRoute? {
+        if (legRoutes.isEmpty()) return null
+        val combinedPolyline = mutableListOf<LatLon>()
+        val combinedSteps = mutableListOf<RouteStep>()
+
+        legRoutes.forEachIndexed { legIdx, leg ->
+            if (leg.polyline.isEmpty() || leg.steps.isEmpty()) return null
+            val legStepCount = minOf(leg.polyline.size, leg.steps.size)
+            val stopAfterLeg = waypoints.getOrNull(legIdx)
+            val nextLegFirstRoad = legRoutes.getOrNull(legIdx + 1)?.steps?.firstOrNull()?.roadName
+
+            val isLastLeg = legIdx == legRoutes.lastIndex
+            val joinWithNextOverlap = !isLastLeg &&
+                GeoMath.haversineMeters(
+                    leg.polyline[legStepCount - 1],
+                    legRoutes[legIdx + 1].polyline.first()
+                ) < 1.5
+
+            for (ptIdx in 0 until legStepCount) {
+                val isLastPointOfLeg = ptIdx == legStepCount - 1
+                // Skip overlapping end point of non-final leg; next leg's first point represents the waypoint junction
+                if (isLastPointOfLeg && joinWithNextOverlap) continue
+
+                val pt = leg.polyline[ptIdx]
+                val rawStep = leg.steps[ptIdx]
+                val newIdx = combinedSteps.size
+
+                val updatedStep = when {
+                    legIdx > 0 && ptIdx == 0 -> {
+                        val prevStop = waypoints.getOrNull(legIdx - 1)
+                        val wpTitle = prevStop?.name ?: "Pemberhentian $legIdx"
+                        rawStep.copy(
+                            nodeIndex = newIdx,
+                            maneuver = ManeuverType.STRAIGHT,
+                            instruction = "Singgah $legIdx: $wpTitle • Lanjut ke ${rawStep.roadName}"
+                        )
+                    }
+                    !isLastLeg && isLastPointOfLeg -> {
+                        val nextPt = legRoutes[legIdx + 1].polyline.first()
+                        val gapDist = GeoMath.haversineMeters(pt, nextPt)
+                        val wpTitle = stopAfterLeg?.name ?: "Pemberhentian ${legIdx + 1}"
+                        rawStep.copy(
+                            nodeIndex = newIdx,
+                            maneuver = ManeuverType.STRAIGHT,
+                            distanceToNextMeters = gapDist,
+                            instruction = "Singgah ${legIdx + 1}: $wpTitle • Lanjut ke ${nextLegFirstRoad ?: rawStep.roadName}"
+                        )
+                    }
+                    else -> rawStep.copy(nodeIndex = newIdx)
+                }
+
+                combinedPolyline.add(pt)
+                combinedSteps.add(updatedStep)
+            }
+        }
+
+        if (combinedPolyline.size < 2 || combinedSteps.size != combinedPolyline.size) return null
+
+        val totalDist = combinedPolyline.zipWithNext().sumOf { (a, b) -> GeoMath.haversineMeters(a, b) }
+        val totalDur = legRoutes.sumOf { it.estimatedDurationSeconds }
+        val routeHazards = detectHazardsAlongPolyline(combinedPolyline, hazards)
+        val avoided = (hazards.size - routeHazards.size).coerceAtLeast(0)
+        val usesAlley = legRoutes.any { it.usesAlleyShortcut }
+
+        var cumDist = 0.0
+        var cumDur = 0
+        val stopEtas = legRoutes.mapIndexed { idx, leg ->
+            val isLast = idx == legRoutes.lastIndex
+            cumDist += leg.totalDistanceMeters
+            cumDur += leg.estimatedDurationSeconds
+            val stop = waypoints.getOrNull(idx)
+            RouteStopEta(
+                stopOrder = idx + 1,
+                name = if (isLast) destinationName else stop?.name ?: leg.destinationName,
+                address = if (isLast) destinationAddress else stop?.address ?: leg.destinationAddress,
+                latLon = if (isLast) destination else stop?.latLon ?: leg.polyline.last(),
+                isFinalDestination = isLast,
+                legDistanceMeters = leg.totalDistanceMeters,
+                legDurationSeconds = leg.estimatedDurationSeconds,
+                cumulativeDistanceMeters = if (isLast) totalDist else cumDist,
+                cumulativeDurationSeconds = cumDur
+            )
+        }
+
+        return ComputedRoute(
+            id = id,
+            label = label,
+            destinationName = destinationName,
+            destinationAddress = destinationAddress,
+            polyline = combinedPolyline,
+            steps = combinedSteps,
+            totalDistanceMeters = totalDist,
+            estimatedDurationSeconds = totalDur,
+            avoidsHazardCount = avoided,
+            isAlternate = isAlternate,
+            accessSummary = "${legRoutes.first().accessSummary} • ${waypoints.size} singgah",
+            usesAlleyShortcut = usesAlley,
+            stopEtas = stopEtas,
+            routeHazards = routeHazards
+        )
     }
 
     private fun buildAdjacency(
@@ -301,7 +509,6 @@ object OfflineRouter {
 
         var totalDistance = 0.0
         var totalDurationSec = 0.0
-        var avoidedHazards = 0
 
         for (i in 0 until polyline.size - 1) {
             val segDist = GeoMath.haversineMeters(polyline[i], polyline[i + 1])
@@ -311,12 +518,8 @@ object OfflineRouter {
             totalDurationSec += segDist / (speedKmh / 3.6).coerceAtLeast(5.0)
         }
 
-        hazards.forEach { hz ->
-            val nearRoute = polyline.zipWithNext().any { (a, b) ->
-                GeoMath.pointToSegmentDistanceMeters(LatLon(hz.lat, hz.lon), a, b) < 110.0
-            }
-            if (!nearRoute) avoidedHazards++
-        }
+        val routeHazards = detectHazardsAlongPolyline(polyline, hazards)
+        val avoidedHazards = (hazards.size - routeHazards.size).coerceAtLeast(0)
 
         val steps = mutableListOf<RouteStep>()
         for (i in polyline.indices) {
@@ -363,6 +566,8 @@ object OfflineRouter {
         }
 
         val usesAlleyShortcut = edgeChain.any { it.roadClass == RoadClass.ALLEY }
+        val durationSec = totalDurationSec.roundToInt().coerceAtLeast(30)
+        val finalTarget = polyline.lastOrNull() ?: destination
         return ComputedRoute(
             id = id,
             label = label,
@@ -371,12 +576,73 @@ object OfflineRouter {
             polyline = polyline,
             steps = steps,
             totalDistanceMeters = totalDistance,
-            estimatedDurationSeconds = totalDurationSec.roundToInt().coerceAtLeast(30),
+            estimatedDurationSeconds = durationSec,
             avoidsHazardCount = avoidedHazards,
             isAlternate = isAlternate,
             accessSummary = accessSummaryFor(vehicleAvatar, usesAlleyShortcut),
-            usesAlleyShortcut = usesAlleyShortcut
+            usesAlleyShortcut = usesAlleyShortcut,
+            stopEtas = listOf(
+                RouteStopEta(
+                    stopOrder = 1,
+                    name = destinationName,
+                    address = destinationAddress,
+                    latLon = finalTarget,
+                    isFinalDestination = true,
+                    legDistanceMeters = totalDistance,
+                    legDurationSeconds = durationSec,
+                    cumulativeDistanceMeters = totalDistance,
+                    cumulativeDurationSeconds = durationSec
+                )
+            ),
+            routeHazards = routeHazards
         )
+    }
+
+    private fun detectHazardsAlongPolyline(
+        polyline: List<LatLon>,
+        hazards: List<HazardReportEntity>,
+        thresholdMeters: Double = 110.0
+    ): List<RouteHazardSummary> {
+        if (polyline.size < 2 || hazards.isEmpty()) return emptyList()
+        val segments = polyline.zipWithNext()
+        val segmentStartDist = DoubleArray(segments.size)
+        var running = 0.0
+        for (i in segments.indices) {
+            segmentStartDist[i] = running
+            running += GeoMath.haversineMeters(segments[i].first, segments[i].second)
+        }
+
+        val detected = mutableListOf<RouteHazardSummary>()
+        for (hz in hazards) {
+            val hzPos = LatLon(hz.lat, hz.lon)
+            var bestDist = Double.MAX_VALUE
+            var bestAlongDist = 0.0
+            for (i in segments.indices) {
+                val (a, b) = segments[i]
+                val d = GeoMath.pointToSegmentDistanceMeters(hzPos, a, b)
+                if (d < bestDist) {
+                    bestDist = d
+                    val segLen = GeoMath.haversineMeters(a, b)
+                    val distFromA = GeoMath.haversineMeters(a, hzPos).coerceAtMost(segLen)
+                    bestAlongDist = segmentStartDist[i] + distFromA
+                }
+            }
+            if (bestDist <= thresholdMeters) {
+                val type = HazardType.entries.firstOrNull { it.name == hz.type } ?: HazardType.TRAFFIC
+                detected += RouteHazardSummary(
+                    hazardId = hz.id,
+                    type = type,
+                    title = hz.title,
+                    roadName = hz.roadName,
+                    lat = hz.lat,
+                    lon = hz.lon,
+                    distanceAlongRouteMeters = bestAlongDist,
+                    distanceFromRouteMeters = bestDist,
+                    upvotes = hz.upvotes
+                )
+            }
+        }
+        return detected.sortedBy { it.distanceAlongRouteMeters }
     }
 
     private fun accessSummaryFor(avatar: VehicleAvatar, usesAlley: Boolean): String = when (avatar) {

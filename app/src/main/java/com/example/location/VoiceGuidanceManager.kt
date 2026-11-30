@@ -9,6 +9,7 @@ class VoiceGuidanceManager(context: Context) {
     private var isReady = false
     private var lastSpokenKey: String? = null
     private var lastSpokenAtMs: Long = 0L
+    private var currentSpeechRate: Float = 1.05f
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -18,14 +19,24 @@ class VoiceGuidanceManager(context: Context) {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts?.setLanguage(Locale.getDefault())
                 }
-                tts?.setSpeechRate(1.05f)
+                tts?.setSpeechRate(currentSpeechRate)
                 isReady = true
             }
         }
     }
 
-    fun speak(text: String, dedupeKey: String? = null, enabled: Boolean = true) {
+    fun speak(
+        text: String,
+        dedupeKey: String? = null,
+        enabled: Boolean = true,
+        speechRate: Float = 1.05f
+    ) {
         if (!enabled || !isReady) return
+        val clampedRate = speechRate.coerceIn(0.8f, 1.4f)
+        if (kotlin.math.abs(clampedRate - currentSpeechRate) > 0.01f) {
+            currentSpeechRate = clampedRate
+            tts?.setSpeechRate(clampedRate)
+        }
         val now = System.currentTimeMillis()
         if (dedupeKey != null && dedupeKey == lastSpokenKey && (now - lastSpokenAtMs) < 9000L) {
             return

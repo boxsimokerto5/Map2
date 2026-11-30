@@ -14,4 +14,6 @@
     <string name="permission_location_title">Izin Lokasi GPS</string>
     <string name="permission_location_desc">Aktifkan GPS agar VeloWay dapat melacak posisi dan kecepatan Anda secara real-time bahkan tanpa internet.</string>
     <string name="grant_location">Aktifkan GPS</string>
+    <string name="compass_reset_desc">Arahkan ulang peta ke utara</string>
+    <string name="open_menu_desc">Buka menu utama</string>
 </resources>

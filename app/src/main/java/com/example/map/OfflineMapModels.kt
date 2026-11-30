@@ -146,6 +146,30 @@ data class RouteStep(
     val instruction: String
 )
 
+data class RouteStopEta(
+    val stopOrder: Int,
+    val name: String,
+    val address: String,
+    val latLon: LatLon,
+    val isFinalDestination: Boolean,
+    val legDistanceMeters: Double,
+    val legDurationSeconds: Int,
+    val cumulativeDistanceMeters: Double,
+    val cumulativeDurationSeconds: Int
+)
+
+data class RouteHazardSummary(
+    val hazardId: String,
+    val type: HazardType,
+    val title: String,
+    val roadName: String,
+    val lat: Double,
+    val lon: Double,
+    val distanceAlongRouteMeters: Double,
+    val distanceFromRouteMeters: Double,
+    val upvotes: Int
+)
+
 data class ComputedRoute(
     val id: String,
     val label: String,
@@ -158,5 +182,14 @@ data class ComputedRoute(
     val avoidsHazardCount: Int,
     val isAlternate: Boolean = false,
     val accessSummary: String = "Jalur Mobil",
-    val usesAlleyShortcut: Boolean = false
+    val usesAlleyShortcut: Boolean = false,
+    val stopEtas: List<RouteStopEta> = emptyList(),
+    val routeHazards: List<RouteHazardSummary> = emptyList()
+)
+
+data class WaypointStop(
+    val id: String,
+    val name: String,
+    val address: String,
+    val latLon: LatLon
 )

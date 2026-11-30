@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -127,6 +128,7 @@ fun SearchDestinationOverlay(
     onDeleteCustomPlace: (String) -> Unit,
     onStartShortcutPicker: (String) -> Unit,
     onCancelShortcutPicker: () -> Unit,
+    onCancelWaypointPicker: () -> Unit = {},
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -320,6 +322,51 @@ fun SearchDestinationOverlay(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+            } else if (state.isPickingWaypoint) {
+                Surface(
+                    color = AmberAlert.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.5.dp, AmberAlert),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("waypoint_picker_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddLocationAlt,
+                            contentDescription = null,
+                            tint = AmberAlert,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Tambah Pemberhentian (Singgah ke-${state.waypoints.size + 1})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Cari alamat atau pilih tempat tersimpan untuk disinggahi sebelum tujuan akhir",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onCancelWaypointPicker,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("cancel_waypoint_picker_button")
+                        ) {
+                            Text("Batal")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -487,12 +534,15 @@ fun SearchDestinationOverlay(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            val unit = state.preferences.distanceUnit
                                             Text(
-                                                text = if (state.pickingShortcutTag != null) {
-                                                    val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
-                                                    "Jarak ${formatDistanceMeters(distM)} • Ketuk untuk jadikan alamat $tagLabel"
-                                                } else {
-                                                    "Jarak ${formatDistanceMeters(distM)} • Ketuk untuk rute offline 3D"
+                                                text = when {
+                                                    state.pickingShortcutTag != null -> {
+                                                        val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
+                                                        "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk jadikan alamat $tagLabel"
+                                                    }
+                                                    state.isPickingWaypoint -> "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk tambah sebagai singgah"
+                                                    else -> "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk rute offline 3D"
                                                 },
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.primary
@@ -500,7 +550,7 @@ fun SearchDestinationOverlay(
                                         }
                                     }
 
-                                    if (state.pickingShortcutTag == null) {
+                                    if (state.pickingShortcutTag == null && !state.isPickingWaypoint) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -650,14 +700,16 @@ fun SearchDestinationOverlay(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val unit = state.preferences.distanceUnit
                                         Text(
                                             text = when {
                                                 state.pickingShortcutTag != null -> {
                                                     val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
-                                                    "Jarak ${formatDistanceMeters(distM)} • Ketuk untuk jadikan alamat $tagLabel"
+                                                    "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk jadikan alamat $tagLabel"
                                                 }
-                                                isSameRegion -> "Jarak ${formatDistanceMeters(distM)} • Offline Siap"
-                                                else -> "Luar Kota (${formatDistanceMeters(distM)}) • Buka peta & rute tujuan"
+                                                state.isPickingWaypoint -> "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk tambah sebagai singgah"
+                                                isSameRegion -> "Jarak ${formatDistanceMeters(distM, unit)} • Offline Siap"
+                                                else -> "Luar Kota (${formatDistanceMeters(distM, unit)}) • Buka peta & rute tujuan"
                                             },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary
@@ -676,7 +728,7 @@ fun SearchDestinationOverlay(
                                     }
                                 }
 
-                                if (state.pickingShortcutTag == null) {
+                                if (state.pickingShortcutTag == null && !state.isPickingWaypoint) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1178,6 +1230,7 @@ fun OfflineMapsManagerScreen(
 fun TripAndHazardHistoryScreen(
     trips: List<TripHistoryEntity>,
     hazards: List<HazardReportEntity>,
+    distanceUnit: com.example.data.local.DistanceUnit = com.example.data.local.DistanceUnit.KM,
     onClearTrips: () -> Unit,
     onUpvoteHazard: (String) -> Unit,
     onDeleteHazard: (String) -> Unit,
@@ -1273,8 +1326,9 @@ fun TripAndHazardHistoryScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(trip.destinationName, style = MaterialTheme.typography.titleMedium)
+                                        val displayAvgSpeed = formatSpeedValue(trip.avgSpeedKmh, distanceUnit)
                                         Text(
-                                            text = "${formatDistanceMeters(trip.distanceMeters)} • ${formatDurationSeconds(trip.durationSeconds)} • Rata-rata ${trip.avgSpeedKmh} km/j",
+                                            text = "${formatDistanceMeters(trip.distanceMeters, distanceUnit)} • ${formatDurationSeconds(trip.durationSeconds)} • Rata-rata $displayAvgSpeed ${distanceUnit.speedUnitLabel}",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

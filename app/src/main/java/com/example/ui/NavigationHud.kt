@@ -1,13 +1,20 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,9 +38,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddAlert
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -50,12 +59,14 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Straight
 import androidx.compose.material.icons.rounded.TurnLeft
@@ -68,6 +79,7 @@ import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -79,24 +91,37 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.DistanceUnit
 import com.example.data.local.HazardReportEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.map.ComputedRoute
+import com.example.map.GeoMath
 import com.example.map.HazardType
 import com.example.map.ManeuverType
 import com.example.map.VehicleAvatar
+import com.example.map.WaypointStop
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.HazardRed
 import com.example.ui.theme.NeonMint
@@ -106,11 +131,13 @@ import com.example.ui.theme.VeloWayTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
 fun NavigationHudOverlay(
     state: NavUiState,
+    onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenShortcutPicker: (String) -> Unit,
     onOpenOfflineMaps: () -> Unit,
@@ -121,15 +148,33 @@ fun NavigationHudOverlay(
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit,
     onRecenter: () -> Unit,
+    onCompassClick: () -> Unit,
     onSelectQuickPlace: (SavedPlaceEntity) -> Unit,
     onSelectRouteOption: (Int) -> Unit,
     onToggleAvoidHazards: () -> Unit,
     onSaveRouteDestination: (String?) -> Unit,
+    onOpenRouteSteps: () -> Unit,
+    onOpenRouteDetails: (RouteSheetTab) -> Unit = { onOpenRouteSteps() },
+    onToggleRouteOverview: () -> Unit,
+    onToggleAutoZoom: () -> Unit,
     onStartNavigation: (simulate: Boolean) -> Unit,
     onStopNavigation: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onDismissPermissionCard: () -> Unit,
     onUpvoteHazard: (String) -> Unit,
+    onOpenWaypointPicker: () -> Unit = {},
+    onRemoveWaypoint: (String) -> Unit = {},
+    onStartRouteFromPreviewedPoi: () -> Unit = {},
+    onAddPreviewedPoiAsWaypoint: () -> Unit = {},
+    onToggleSavePreviewedPoi: () -> Unit = {},
+    onDismissPoiPreview: () -> Unit = {},
+    onOpenMyLocationInfo: () -> Unit = {},
+    onOpenDroppedPinInfo: () -> Unit = {},
+    onDismissInfoCard: () -> Unit = {},
+    onToggleSaveInfoLocation: () -> Unit = {},
+    onStartRouteFromDroppedPin: () -> Unit = {},
+    onAddDroppedPinAsWaypoint: () -> Unit = {},
+    onNotifyMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = VeloWayTheme.mapPalette
@@ -149,69 +194,123 @@ fun NavigationHudOverlay(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (state.navPhase == NavPhase.NAVIGATING) {
-                ActiveManeuverBanner(
-                    state = state,
-                    onStopNavigation = onStopNavigation
-                )
-            } else {
-                IdleTopSearchBar(
-                    regionName = state.activePack.name,
-                    nightMode = state.preferences.nightMode,
-                    voiceEnabled = state.preferences.voiceEnabled,
-                    onSearchClick = onOpenSearch,
-                    onOfflineMapsClick = onOpenOfflineMaps,
-                    onToggleNightMode = onToggleNightMode,
-                    onToggleVoice = onToggleVoice
-                )
-            }
-
-            // Prominent Simulation Mode Pill when simulating drive
-            AnimatedVisibility(
-                visible = state.isSimulatingDrive,
-                enter = fadeIn() + slideInVertically { -it / 2 },
-                exit = fadeOut() + slideOutVertically { -it / 2 }
-            ) {
-                Surface(
-                    color = AmberAlert.copy(alpha = 0.94f),
-                    shape = RoundedCornerShape(50),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.testTag("simulation_mode_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DirectionsCar,
-                            contentDescription = null,
-                            tint = Color.Black,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "${stringResource(R.string.simulation_mode_badge)} • Pratinjau Rute Aman",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Black
-                        )
-                    }
-                }
-            }
-
-            // Upcoming Hazard Alert Toast
-            AnimatedVisibility(
-                visible = state.upcomingHazardAlert != null && state.navPhase != NavPhase.ROUTE_PREVIEW,
-                enter = fadeIn() + slideInVertically { -it / 2 },
-                exit = fadeOut() + slideOutVertically { -it / 2 }
-            ) {
-                state.upcomingHazardAlert?.let { hazard ->
-                    UpcomingHazardBanner(
-                        hazard = hazard,
-                        distanceMeters = state.distanceToUpcomingHazardM,
-                        onUpvote = { onUpvoteHazard(hazard.id) }
+            when {
+                state.navPhase == NavPhase.NAVIGATING -> {
+                    ActiveManeuverBanner(
+                        state = state,
+                        onOpenRouteSteps = onOpenRouteSteps,
+                        onStopNavigation = onStopNavigation
                     )
                 }
+                state.navPhase == NavPhase.ROUTE_PREVIEW && state.selectedRoute != null -> {
+                    RoutePreviewManeuverBanner(
+                        state = state,
+                        onOpenRouteSteps = onOpenRouteSteps,
+                        onOpenSearch = onOpenSearch
+                    )
+                }
+                else -> {
+                    IdleTopSearchBar(
+                        regionName = state.activePack.name,
+                        nightMode = state.preferences.nightMode,
+                        voiceEnabled = state.preferences.voiceEnabled,
+                        onMenuClick = onOpenMenu,
+                        onSearchClick = onOpenSearch,
+                        onOfflineMapsClick = onOpenOfflineMaps,
+                        onToggleNightMode = onToggleNightMode,
+                        onToggleVoice = onToggleVoice
+                    )
+                }
+            }
+
+            // Row below top bar: dynamic status pills on start, Google Maps-style Mini Compass on end
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Prominent Simulation Mode Pill when simulating drive
+                    AnimatedVisibility(
+                        visible = state.isSimulatingDrive,
+                        enter = fadeIn() + slideInVertically { -it / 2 },
+                        exit = fadeOut() + slideOutVertically { -it / 2 }
+                    ) {
+                        Surface(
+                            color = AmberAlert.copy(alpha = 0.94f),
+                            shape = RoundedCornerShape(50),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.testTag("simulation_mode_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DirectionsCar,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${stringResource(R.string.simulation_mode_badge)} • Pratinjau Rute Aman",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black
+                                )
+                            }
+                        }
+                    }
+
+                    // Upcoming Hazard Alert Toast
+                    AnimatedVisibility(
+                        visible = state.upcomingHazardAlert != null && state.navPhase != NavPhase.ROUTE_PREVIEW,
+                        enter = fadeIn() + slideInVertically { -it / 2 },
+                        exit = fadeOut() + slideOutVertically { -it / 2 }
+                    ) {
+                        state.upcomingHazardAlert?.let { hazard ->
+                            UpcomingHazardBanner(
+                                hazard = hazard,
+                                distanceMeters = state.distanceToUpcomingHazardM,
+                                distanceUnit = state.preferences.distanceUnit,
+                                onUpvote = { onUpvoteHazard(hazard.id) }
+                            )
+                        }
+                    }
+
+                    // Toast Feedback Pill
+                    AnimatedVisibility(
+                        visible = state.toastMessage != null,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        state.toastMessage?.let { msg ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                shadowElevation = 6.dp
+                            ) {
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                MiniCompassButton(
+                    bearingDeg = state.camera.bearingDeg,
+                    nightMode = state.preferences.nightMode,
+                    onClick = onCompassClick
+                )
             }
 
             // Non-intrusive GPS permission prompt when not granted yet
@@ -223,40 +322,25 @@ fun NavigationHudOverlay(
                     onDismiss = onDismissPermissionCard
                 )
             }
-
-            // Toast Feedback Pill
-            AnimatedVisibility(
-                visible = state.toastMessage != null,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                state.toastMessage?.let { msg ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                        shadowElevation = 6.dp
-                    ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-            }
         }
 
         // MIDDLE-RIGHT WAZE-STYLE FLOATING CONTROLS
+        val showInfoCard = state.activeInfoCard != null
+        val rightBottomPadding = when {
+            showInfoCard -> 266.dp
+            state.selectedPoiPreview != null && state.navPhase != NavPhase.NAVIGATING -> 186.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 342.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW -> 288.dp
+            else -> 172.dp
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = if (state.navPhase == NavPhase.ROUTE_PREVIEW) 276.dp else 172.dp),
+                .padding(bottom = rightBottomPadding),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (!state.isFollowingVehicle) {
+            if (!state.isFollowingVehicle && !state.isRouteOverview) {
                 Surface(
                     onClick = onRecenter,
                     color = palette.hudGlass,
@@ -283,6 +367,79 @@ fun NavigationHudOverlay(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                }
+            }
+
+            // GPS / My Location Info Button
+            val showGpsInfoButton = state.navPhase == NavPhase.IDLE ||
+                (state.isFollowingVehicle && !state.isRouteOverview)
+            if (showGpsInfoButton) {
+                val isLocationCardActive = state.activeInfoCard is MapPointInfoCard.MyLocation
+                val gpsAccent = if (state.hasRealGpsFix) NeonMint else MaterialTheme.colorScheme.primary
+                Surface(
+                    onClick = onOpenMyLocationInfo,
+                    color = if (isLocationCardActive) gpsAccent.copy(alpha = 0.22f) else palette.hudGlass,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        if (isLocationCardActive) 1.5.dp else 1.dp,
+                        if (isLocationCardActive) gpsAccent else gpsAccent.copy(alpha = 0.65f)
+                    ),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .testTag("gps_info_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.GpsFixed,
+                                contentDescription = "Info koordinat & GPS lokasi saya",
+                                tint = gpsAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "GPS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 9.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Route Overview Toggle Button during active navigation
+            if (state.navPhase == NavPhase.NAVIGATING && state.selectedRoute != null) {
+                val overviewActive = state.isRouteOverview
+                Surface(
+                    onClick = onToggleRouteOverview,
+                    color = if (overviewActive) MaterialTheme.colorScheme.primaryContainer else palette.hudGlass,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        if (overviewActive) 1.5.dp else 1.dp,
+                        if (overviewActive) MaterialTheme.colorScheme.primary else palette.hudBorder
+                    ),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .testTag("route_overview_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = if (overviewActive) Icons.Rounded.Navigation else Icons.Rounded.ZoomOutMap,
+                                contentDescription = if (overviewActive) "Kembali ke fokus navigasi" else "Lihat keseluruhan rute",
+                                tint = if (overviewActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (overviewActive) "Fokus" else "Rute",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (overviewActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 9.5.sp
+                            )
+                        }
                     }
                 }
             }
@@ -388,57 +545,120 @@ fun NavigationHudOverlay(
             }
         }
 
-        // BOTTOM-LEFT SPEEDOMETER & SPEED LIMIT PILL
-        if (state.navPhase != NavPhase.ROUTE_PREVIEW) {
-            SpeedometerCluster(
-                speedKmh = state.speedKmh,
-                speedLimitKmh = state.speedLimitKmh,
-                roadName = state.currentRoadName,
-                hasRealGpsFix = state.hasRealGpsFix,
-                isSimulating = state.isSimulatingDrive,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(bottom = if (state.navPhase == NavPhase.IDLE) 144.dp else 132.dp)
+        // BOTTOM-LEFT MAP SCALE BAR + SPEEDOMETER & SPEED LIMIT PILL
+        val showPoiCard = state.selectedPoiPreview != null && state.navPhase != NavPhase.NAVIGATING && !showInfoCard
+        val bottomStartPadding = when {
+            showInfoCard -> 266.dp
+            showPoiCard -> 184.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 348.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW -> 292.dp
+            state.navPhase == NavPhase.ARRIVED -> 124.dp
+            state.navPhase == NavPhase.IDLE -> 144.dp
+            else -> 132.dp
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(bottom = bottomStartPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            MapScaleBar(
+                camera = state.camera,
+                distanceUnit = state.preferences.distanceUnit
             )
+
+            if (state.navPhase != NavPhase.ROUTE_PREVIEW && !showPoiCard && !showInfoCard && state.navPhase != NavPhase.ARRIVED) {
+                SpeedometerCluster(
+                    speedKmh = state.speedKmh,
+                    speedLimitKmh = state.speedLimitKmh,
+                    speedAlertToleranceKmh = state.preferences.speedAlertToleranceKmh,
+                    distanceUnit = state.preferences.distanceUnit,
+                    roadName = state.currentRoadName,
+                    hasRealGpsFix = state.hasRealGpsFix,
+                    isSimulating = state.isSimulatingDrive,
+                    onStreetPillClick = onOpenMyLocationInfo
+                )
+            }
         }
 
-        // BOTTOM HUD SHEET (IDLE / PREVIEW / NAVIGATING / ARRIVED)
+        // BOTTOM HUD SHEET (PIN/LOCATION INFO / POI PREVIEW / IDLE / PREVIEW / NAVIGATING / ARRIVED)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
         ) {
-            when (state.navPhase) {
-                NavPhase.IDLE -> IdleQuickBottomBar(
+            val activeCard = state.activeInfoCard
+            val previewPoi = state.selectedPoiPreview
+            if (activeCard != null) {
+                MapPointInfoBottomCard(
+                    card = activeCard,
                     state = state,
-                    onSearchClick = onOpenSearch,
-                    onQuickPlaceClick = onSelectQuickPlace,
-                    onOpenShortcutPicker = onOpenShortcutPicker,
-                    onOfflineMapsClick = onOpenOfflineMaps
+                    onToggleSave = onToggleSaveInfoLocation,
+                    onStartRouteFromPin = onStartRouteFromDroppedPin,
+                    onAddPinAsWaypoint = onAddDroppedPinAsWaypoint,
+                    onRecenter = onRecenter,
+                    onCoordinatesCopied = { coords ->
+                        onNotifyMessage("Koordinat disalin: $coords")
+                    },
+                    onDismiss = onDismissInfoCard
                 )
-                NavPhase.ROUTE_PREVIEW -> RoutePreviewBottomSheet(
-                    routes = state.routeOptions,
-                    selectedIndex = state.selectedRouteIndex,
-                    vehicleAvatar = state.preferences.vehicleAvatar,
-                    avoidHazards = state.preferences.avoidHazards,
+            } else if (previewPoi != null && state.navPhase != NavPhase.NAVIGATING) {
+                PoiPreviewBottomCard(
+                    poi = previewPoi,
+                    vehiclePosition = state.vehiclePosition,
+                    distanceUnit = state.preferences.distanceUnit,
+                    canAddAsWaypoint = state.navPhase == NavPhase.ROUTE_PREVIEW &&
+                        state.selectedRoute != null &&
+                        state.waypoints.size < 3,
                     savedPlaces = state.savedPlaces,
-                    onSelectRoute = onSelectRouteOption,
-                    onToggleAvoidHazards = onToggleAvoidHazards,
-                    onSaveDestination = onSaveRouteDestination,
-                    onStartDrive = { onStartNavigation(false) },
-                    onStartSimulation = { onStartNavigation(true) },
-                    onCancel = onStopNavigation
+                    onStartRoute = onStartRouteFromPreviewedPoi,
+                    onAddAsWaypoint = onAddPreviewedPoiAsWaypoint,
+                    onToggleSave = onToggleSavePreviewedPoi,
+                    onDismiss = onDismissPoiPreview
                 )
-                NavPhase.NAVIGATING -> ActiveNavigationBottomSheet(
-                    state = state,
-                    onStopNavigation = onStopNavigation,
-                    onToggleVoice = onToggleVoice
-                )
-                NavPhase.ARRIVED -> ArrivedBottomCard(
-                    destinationName = state.selectedRoute?.destinationName ?: "Tujuan",
-                    onDone = onStopNavigation
-                )
+            } else {
+                when (state.navPhase) {
+                    NavPhase.IDLE -> IdleQuickBottomBar(
+                        state = state,
+                        onSearchClick = onOpenSearch,
+                        onQuickPlaceClick = onSelectQuickPlace,
+                        onOpenShortcutPicker = onOpenShortcutPicker,
+                        onOfflineMapsClick = onOpenOfflineMaps
+                    )
+                    NavPhase.ROUTE_PREVIEW -> RoutePreviewBottomSheet(
+                        routes = state.routeOptions,
+                        selectedIndex = state.selectedRouteIndex,
+                        vehicleAvatar = state.preferences.vehicleAvatar,
+                        distanceUnit = state.preferences.distanceUnit,
+                        avoidHazards = state.preferences.avoidHazards,
+                        savedPlaces = state.savedPlaces,
+                        waypoints = state.waypoints,
+                        hasDroppedPin = state.droppedPin != null,
+                        onOpenDroppedPinInfo = onOpenDroppedPinInfo,
+                        onSelectRoute = onSelectRouteOption,
+                        onToggleAvoidHazards = onToggleAvoidHazards,
+                        onSaveDestination = onSaveRouteDestination,
+                        onOpenRouteSteps = onOpenRouteSteps,
+                        onOpenRouteDetails = onOpenRouteDetails,
+                        onOpenWaypointPicker = onOpenWaypointPicker,
+                        onRemoveWaypoint = onRemoveWaypoint,
+                        onStartDrive = { onStartNavigation(false) },
+                        onStartSimulation = { onStartNavigation(true) },
+                        onCancel = onStopNavigation
+                    )
+                    NavPhase.NAVIGATING -> ActiveNavigationBottomSheet(
+                        state = state,
+                        onStopNavigation = onStopNavigation,
+                        onToggleVoice = onToggleVoice,
+                        onToggleAutoZoom = onToggleAutoZoom
+                    )
+                    NavPhase.ARRIVED -> ArrivedBottomCard(
+                        destinationName = state.selectedRoute?.destinationName ?: "Tujuan",
+                        onDone = onStopNavigation
+                    )
+                }
             }
         }
     }
@@ -449,6 +669,7 @@ private fun IdleTopSearchBar(
     regionName: String,
     nightMode: Boolean,
     voiceEnabled: Boolean,
+    onMenuClick: () -> Unit,
     onSearchClick: () -> Unit,
     onOfflineMapsClick: () -> Unit,
     onToggleNightMode: () -> Unit,
@@ -467,18 +688,31 @@ private fun IdleTopSearchBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = onMenuClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("burger_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = stringResource(R.string.open_menu_desc),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(18.dp))
                         .clickable(onClick = onSearchClick)
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
                         .testTag("search_destination_bar"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -568,14 +802,17 @@ private fun IdleTopSearchBar(
 @Composable
 private fun ActiveManeuverBanner(
     state: NavUiState,
+    onOpenRouteSteps: () -> Unit,
     onStopNavigation: () -> Unit
 ) {
     val nextStep = state.nextStep ?: state.activeStep
     val maneuver = nextStep?.maneuver ?: ManeuverType.STRAIGHT
     val instruction = nextStep?.roadName ?: state.currentRoadName
-    val distText = formatDistanceMeters(state.distanceToNextTurnMeters)
+    val distText = formatDistanceMeters(state.distanceToNextTurnMeters, state.preferences.distanceUnit)
+    val totalSteps = state.selectedRoute?.steps?.size ?: 0
 
     Surface(
+        onClick = onOpenRouteSteps,
         color = Color(0xFF331806),
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
@@ -635,33 +872,184 @@ private fun ActiveManeuverBanner(
                 }
             }
 
-            // Secondary Lane / Next Street Bar
-            state.selectedRoute?.steps?.getOrNull(state.activeStepIndex + 2)?.let { afterStep ->
+            // Secondary Lane / Next Street Bar + Tap hint for full steps list
+            val afterStep = state.selectedRoute?.steps?.getOrNull(state.activeStepIndex + 2)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF210F03))
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (afterStep != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Lanjut:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFD6B5A0)
+                        )
+                        Icon(
+                            imageVector = maneuverIcon(afterStep.maneuver),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = afterStep.roadName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Menuju tujuan akhir",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFD6B5A0),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF210F03))
-                        .padding(horizontal = 16.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "Lanjut:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFD6B5A0)
-                    )
                     Icon(
-                        imageVector = maneuverIcon(afterStep.maneuver),
-                        contentDescription = null,
+                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        contentDescription = "Lihat daftar langkah belokan",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = afterStep.roadName,
+                        text = "$totalSteps langkah",
                         style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutePreviewManeuverBanner(
+    state: NavUiState,
+    onOpenRouteSteps: () -> Unit,
+    onOpenSearch: () -> Unit
+) {
+    val route = state.selectedRoute ?: return
+    val unit = state.preferences.distanceUnit
+    val firstTurn = route.steps.getOrNull(1) ?: route.steps.firstOrNull()
+    val maneuver = firstTurn?.maneuver ?: ManeuverType.STRAIGHT
+    val headline = firstTurn?.instruction ?: "Menuju ${route.destinationName}"
+    val firstDist = firstTurn?.let {
+        if (it == route.steps.firstOrNull()) formatDistanceMeters(it.distanceToNextMeters, unit)
+        else formatDistanceMeters(route.steps.firstOrNull()?.distanceToNextMeters ?: 0.0, unit)
+    } ?: formatDistanceMeters(route.totalDistanceMeters, unit)
+
+    Surface(
+        onClick = onOpenRouteSteps,
+        color = Color(0xFF331806),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+        shadowElevation = 12.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("route_preview_top_banner")
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = maneuverIcon(maneuver),
+                        contentDescription = headline,
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${route.label} • $firstDist ke belokan pertama",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenSearch,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("preview_banner_search")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Cari tujuan lain",
+                        tint = Color.White.copy(alpha = 0.9f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF210F03))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Ketuk banner ini untuk daftar belokan lengkap",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFD6B5A0),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        contentDescription = "Lihat daftar langkah belokan",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "${route.steps.size} langkah",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -673,6 +1061,7 @@ private fun ActiveManeuverBanner(
 private fun UpcomingHazardBanner(
     hazard: HazardReportEntity,
     distanceMeters: Int,
+    distanceUnit: DistanceUnit = DistanceUnit.KM,
     onUpvote: () -> Unit
 ) {
     val type = HazardType.entries.firstOrNull { it.name == hazard.type } ?: HazardType.TRAFFIC
@@ -707,7 +1096,7 @@ private fun UpcomingHazardBanner(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${type.label} dalam ${distanceMeters} m",
+                    text = "${type.label} dalam ${formatDistanceMeters(distanceMeters.toDouble(), distanceUnit)}",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -802,18 +1191,67 @@ private fun LocationPermissionCard(
 private fun SpeedometerCluster(
     speedKmh: Int,
     speedLimitKmh: Int,
+    speedAlertToleranceKmh: Int = 5,
+    distanceUnit: DistanceUnit = DistanceUnit.KM,
     roadName: String,
     hasRealGpsFix: Boolean,
     isSimulating: Boolean,
+    onStreetPillClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = VeloWayTheme.mapPalette
-    val isOverLimit = speedKmh > speedLimitKmh && speedKmh > 0
+    val isOverLimit = speedKmh > (speedLimitKmh + speedAlertToleranceKmh) && speedKmh > 0
+    val displaySpeed = formatSpeedValue(speedKmh, distanceUnit)
+    val displayLimit = formatSpeedValue(speedLimitKmh, distanceUnit)
+    val speedUnitLabel = distanceUnit.speedUnitLabel
+    val pulseTransition = rememberInfiniteTransition(label = "speed_limit_alert")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(520, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "speed_pulse_scale"
+    )
 
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        AnimatedVisibility(
+            visible = isOverLimit,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 }
+        ) {
+            Surface(
+                color = HazardRed,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier.testTag("speed_limit_warning_badge")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = "Melebihi batas kecepatan",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Batas $displayLimit $speedUnitLabel!",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
         Row(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -823,12 +1261,13 @@ private fun SpeedometerCluster(
                 color = if (isOverLimit) HazardRed else palette.hudGlass,
                 shape = CircleShape,
                 border = BorderStroke(
-                    2.dp,
+                    if (isOverLimit) 2.5.dp else 2.dp,
                     if (isOverLimit) Color.White else palette.hudBorder
                 ),
                 shadowElevation = 10.dp,
                 modifier = Modifier
                     .size(72.dp)
+                    .scale(if (isOverLimit) pulseScale else 1f)
                     .testTag("speedometer_pill")
             ) {
                 Column(
@@ -837,12 +1276,12 @@ private fun SpeedometerCluster(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "$speedKmh",
+                        text = "$displaySpeed",
                         style = MaterialTheme.typography.headlineMedium,
                         color = if (isOverLimit) Color.White else MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "km/j",
+                        text = speedUnitLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isOverLimit) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -853,13 +1292,15 @@ private fun SpeedometerCluster(
             Surface(
                 color = Color.White,
                 shape = CircleShape,
-                border = BorderStroke(3.dp, HazardRed),
+                border = BorderStroke(if (isOverLimit) 4.dp else 3.dp, HazardRed),
                 shadowElevation = 6.dp,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier
+                    .size(44.dp)
+                    .scale(if (isOverLimit) pulseScale else 1f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = "$speedLimitKmh",
+                        text = "$displayLimit",
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.Black
                     )
@@ -867,12 +1308,14 @@ private fun SpeedometerCluster(
             }
         }
 
-        // Current Street Pill
+        // Current Street & GPS Status Pill (tappable for My Location coordinates/compass)
         Surface(
+            onClick = onStreetPillClick,
             color = palette.hudGlass,
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, palette.hudBorder),
-            shadowElevation = 4.dp
+            shadowElevation = 4.dp,
+            modifier = Modifier.testTag("gps_status_pill")
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1094,11 +1537,19 @@ private fun RoutePreviewBottomSheet(
     routes: List<ComputedRoute>,
     selectedIndex: Int,
     vehicleAvatar: VehicleAvatar,
+    distanceUnit: DistanceUnit,
     avoidHazards: Boolean,
     savedPlaces: List<SavedPlaceEntity>,
+    waypoints: List<WaypointStop>,
+    hasDroppedPin: Boolean,
+    onOpenDroppedPinInfo: () -> Unit,
     onSelectRoute: (Int) -> Unit,
     onToggleAvoidHazards: () -> Unit,
     onSaveDestination: (String?) -> Unit,
+    onOpenRouteSteps: () -> Unit,
+    onOpenRouteDetails: (RouteSheetTab) -> Unit,
+    onOpenWaypointPicker: () -> Unit,
+    onRemoveWaypoint: (String) -> Unit,
     onStartDrive: () -> Unit,
     onStartSimulation: () -> Unit,
     onCancel: () -> Unit
@@ -1192,13 +1643,121 @@ private fun RoutePreviewBottomSheet(
                 }
             }
 
-            // Save Destination & Set Rumah / Kantor Row
+            // Multi-stop waypoints strip with per-stop ETA clock (when stops are added)
+            if (waypoints.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    waypoints.forEachIndexed { idx, stop ->
+                        val stopEta = selected.stopEtas.getOrNull(idx)
+                        Surface(
+                            onClick = { onOpenRouteDetails(RouteSheetTab.STOPS_ETA) },
+                            color = AmberAlert.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AmberAlert.copy(alpha = 0.7f)),
+                            modifier = Modifier.testTag("waypoint_chip_${idx + 1}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "${idx + 1}. ${stop.name}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 160.dp)
+                                    )
+                                    if (stopEta != null) {
+                                        Text(
+                                            text = "Tiba ${formatEtaClock(stopEta.cumulativeDurationSeconds)} • +${formatDurationSeconds(stopEta.legDurationSeconds)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AmberAlert,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = { onRemoveWaypoint(stop.id) },
+                                    color = AmberAlert.copy(alpha = 0.24f),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(32.dp)
+                                        .testTag("remove_waypoint_${idx + 1}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Hapus pemberhentian ${stop.name}",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Save Destination, Multi-Stop, ETA & Hazards, Set Rumah / Kantor & Route Steps Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (hasDroppedPin) {
+                    RouteSaveActionPill(
+                        icon = Icons.Rounded.GpsFixed,
+                        label = "Info Pin",
+                        active = true,
+                        accent = HazardRed,
+                        tag = "route_pin_info_button",
+                        onClick = onOpenDroppedPinInfo
+                    )
+                }
+                RouteSaveActionPill(
+                    icon = Icons.Rounded.AddLocationAlt,
+                    label = if (waypoints.isEmpty()) "Tambah Singgah" else "Singgah (${waypoints.size}/3)",
+                    active = waypoints.isNotEmpty(),
+                    accent = AmberAlert,
+                    tag = "add_waypoint_button",
+                    onClick = onOpenWaypointPicker
+                )
+                RouteSaveActionPill(
+                    icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                    label = "Langkah (${selected.steps.size})",
+                    active = true,
+                    accent = PoliceBlue,
+                    tag = "route_steps_button",
+                    onClick = onOpenRouteSteps
+                )
+                RouteSaveActionPill(
+                    icon = Icons.Rounded.History,
+                    label = if (waypoints.isNotEmpty()) "ETA (${selected.stopEtas.size})" else "ETA Tiba",
+                    active = waypoints.isNotEmpty(),
+                    accent = NeonMint,
+                    tag = "route_eta_button",
+                    onClick = { onOpenRouteDetails(RouteSheetTab.STOPS_ETA) }
+                )
+                RouteSaveActionPill(
+                    icon = Icons.Rounded.WarningAmber,
+                    label = "Hambatan (${selected.routeHazards.size})",
+                    active = selected.routeHazards.isNotEmpty(),
+                    accent = if (selected.routeHazards.isNotEmpty()) HazardRed else NeonMint,
+                    tag = "route_hazards_button",
+                    onClick = { onOpenRouteDetails(RouteSheetTab.HAZARDS) }
+                )
                 RouteSaveActionPill(
                     icon = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                     label = if (isSaved) "Tersimpan" else "Simpan Alamat",
@@ -1252,7 +1811,7 @@ private fun RoutePreviewBottomSheet(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "${formatDurationSeconds(route.estimatedDurationSeconds)} • ${formatDistanceMeters(route.totalDistanceMeters)}",
+                                text = "${formatDurationSeconds(route.estimatedDurationSeconds)} • ${formatDistanceMeters(route.totalDistanceMeters, distanceUnit)}",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1261,34 +1820,74 @@ private fun RoutePreviewBottomSheet(
                 }
             }
 
-            // Avoid Hazards Toggle Chip
-            Surface(
-                onClick = onToggleAvoidHazards,
-                color = if (avoidHazards) NeonMint.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, if (avoidHazards) NeonMint else MaterialTheme.colorScheme.outline),
-                modifier = Modifier.testTag("avoid_hazards_toggle")
+            // Avoid Hazards Toggle + Quick On-Route Hazards Inspector Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    onClick = onToggleAvoidHazards,
+                    color = if (avoidHazards) NeonMint.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (avoidHazards) NeonMint else MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("avoid_hazards_toggle")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = if (avoidHazards) NeonMint else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (avoidHazards) {
-                            "Menghindari titik macet & bahaya (${selected.avoidsHazardCount} dilewati)"
-                        } else {
-                            "Jalur terpendek langsung (abaikan hambatan)"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = if (avoidHazards) NeonMint else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (avoidHazards) {
+                                "Hindari hambatan (${selected.avoidsHazardCount} dilewati)"
+                            } else {
+                                "Jalur terpendek langsung"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                val hasRouteHazards = selected.routeHazards.isNotEmpty()
+                val hazardBadgeColor = if (hasRouteHazards) AmberAlert else NeonMint
+                Surface(
+                    onClick = { onOpenRouteDetails(RouteSheetTab.HAZARDS) },
+                    color = hazardBadgeColor.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, hazardBadgeColor.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("route_hazards_summary_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hasRouteHazards) Icons.Rounded.WarningAmber else Icons.Rounded.CheckCircle,
+                            contentDescription = "Lihat daftar hambatan rute",
+                            tint = hazardBadgeColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (hasRouteHazards) "${selected.routeHazards.size} di jalur" else "Jalur aman",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = hazardBadgeColor,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
@@ -1385,9 +1984,11 @@ private fun RouteSaveActionPill(
 private fun ActiveNavigationBottomSheet(
     state: NavUiState,
     onStopNavigation: () -> Unit,
-    onToggleVoice: () -> Unit
+    onToggleVoice: () -> Unit,
+    onToggleAutoZoom: () -> Unit
 ) {
     val palette = VeloWayTheme.mapPalette
+    val autoZoomActive = state.isAutoZoomEnabled && !state.isManualZoomOverride
 
     Surface(
         color = palette.hudGlass,
@@ -1428,18 +2029,56 @@ private fun ActiveNavigationBottomSheet(
                             color = NeonMint
                         )
                         Text(
-                            text = "• ${formatDistanceMeters(state.remainingDistanceMeters)}",
+                            text = "• ${formatDistanceMeters(state.remainingDistanceMeters, state.preferences.distanceUnit)}",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    Text(
-                        text = "Tiba ${formatEtaClock(state.remainingDurationSeconds)} • ${state.selectedRoute?.destinationName.orEmpty()}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Tiba ${formatEtaClock(state.remainingDurationSeconds)} • ${state.selectedRoute?.destinationName.orEmpty()}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            onClick = onToggleAutoZoom,
+                            color = if (autoZoomActive) NeonMint.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                1.dp,
+                                if (autoZoomActive) NeonMint.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier.testTag("auto_zoom_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Speed,
+                                    contentDescription = "Status Auto-Zoom",
+                                    tint = if (autoZoomActive) NeonMint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        !state.isAutoZoomEnabled -> "Zoom Tetap"
+                                        state.isManualZoomOverride -> "Zoom Manual"
+                                        else -> "Auto-Zoom"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (autoZoomActive) NeonMint else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1577,12 +2216,30 @@ fun vehicleAvatarTint(avatar: VehicleAvatar): Color = when (avatar) {
     VehicleAvatar.ARROW -> MaterialTheme.colorScheme.primary
 }
 
-fun formatDistanceMeters(meters: Double): String {
-    val m = meters.roundToInt().coerceAtLeast(0)
+fun formatDistanceMeters(meters: Double, unit: DistanceUnit = DistanceUnit.KM): String {
+    val safeMeters = meters.coerceAtLeast(0.0)
+    if (unit == DistanceUnit.MILES) {
+        val miles = safeMeters / 1609.344
+        return if (miles >= 0.15) {
+            String.format(Locale.US, "%.1f mil", miles)
+        } else {
+            val feet = (safeMeters * 3.28084).roundToInt()
+            "$feet ft"
+        }
+    }
+    val m = safeMeters.roundToInt()
     return if (m >= 1000) {
         String.format(Locale.US, "%.1f km", m / 1000.0)
     } else {
         "$m m"
+    }
+}
+
+fun formatSpeedValue(speedKmh: Int, unit: DistanceUnit = DistanceUnit.KM): Int {
+    return if (unit == DistanceUnit.MILES) {
+        (speedKmh * 0.621371).roundToInt().coerceAtLeast(0)
+    } else {
+        speedKmh.coerceAtLeast(0)
     }
 }
 
@@ -1596,4 +2253,126 @@ fun formatDurationSeconds(seconds: Int): String {
 fun formatEtaClock(remainingSeconds: Int): String {
     val arrival = Date(System.currentTimeMillis() + remainingSeconds * 1000L)
     return SimpleDateFormat("HH:mm", Locale.getDefault()).format(arrival)
+}
+
+@Composable
+private fun MiniCompassButton(
+    bearingDeg: Float,
+    nightMode: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = VeloWayTheme.mapPalette
+    val isRotatedFromNorth = abs(GeoMath.shortestAngleDelta(bearingDeg, 0f)) > 1.5f
+    val borderColor = if (isRotatedFromNorth) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+    } else {
+        palette.hudBorder
+    }
+    val southNeedleColor = if (nightMode) Color(0xFFCBD5E1) else Color(0xFF64748B)
+    val tickColor = if (nightMode) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val centerDotColor = if (nightMode) Color(0xFF0F172A) else Color.White
+    val desc = stringResource(R.string.compass_reset_desc)
+
+    Surface(
+        onClick = onClick,
+        color = palette.hudGlass,
+        shape = CircleShape,
+        border = BorderStroke(if (isRotatedFromNorth) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .size(48.dp)
+            .minimumInteractiveComponentSize()
+            .semantics { contentDescription = desc }
+            .testTag("compass_button")
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.size(34.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val radius = size.minDimension / 2f
+
+                // Fixed subtle outer cardinal ring
+                drawCircle(
+                    color = tickColor.copy(alpha = 0.25f),
+                    radius = radius - 1.5f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.2f)
+                )
+
+                // Rotate the compass dial & needle to match map's true North direction
+                rotate(degrees = -bearingDeg, pivot = Offset(cx, cy)) {
+                    // Subtle E/S/W ticks on the rotating dial
+                    val tickOuter = radius - 2f
+                    val tickInner = radius - 5.2f
+                    drawLine(
+                        color = tickColor.copy(alpha = 0.65f),
+                        start = Offset(cx + tickInner, cy),
+                        end = Offset(cx + tickOuter, cy),
+                        strokeWidth = 1.6f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = tickColor.copy(alpha = 0.65f),
+                        start = Offset(cx - tickOuter, cy),
+                        end = Offset(cx - tickInner, cy),
+                        strokeWidth = 1.6f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = tickColor.copy(alpha = 0.65f),
+                        start = Offset(cx, cy + tickInner),
+                        end = Offset(cx, cy + tickOuter),
+                        strokeWidth = 1.6f,
+                        cap = StrokeCap.Round
+                    )
+
+                    // North indicator dot on the rim
+                    drawCircle(
+                        color = HazardRed,
+                        radius = 2.1f,
+                        center = Offset(cx, cy - radius + 3.2f)
+                    )
+
+                    val tipLen = radius * 0.64f
+                    val halfWidth = radius * 0.23f
+
+                    // Red North needle triangle
+                    val northPath = Path().apply {
+                        moveTo(cx, cy - tipLen)
+                        lineTo(cx + halfWidth, cy)
+                        lineTo(cx - halfWidth, cy)
+                        close()
+                    }
+                    drawPath(northPath, color = HazardRed)
+                    drawPath(
+                        northPath,
+                        color = HazardRed,
+                        style = Stroke(width = 1.2f, join = StrokeJoin.Round)
+                    )
+
+                    // Cool slate South needle triangle
+                    val southPath = Path().apply {
+                        moveTo(cx, cy + tipLen)
+                        lineTo(cx + halfWidth, cy)
+                        lineTo(cx - halfWidth, cy)
+                        close()
+                    }
+                    drawPath(southPath, color = southNeedleColor)
+                    drawPath(
+                        southPath,
+                        color = southNeedleColor,
+                        style = Stroke(width = 1.2f, join = StrokeJoin.Round)
+                    )
+                }
+
+                // Crisp center pivot
+                drawCircle(
+                    color = centerDotColor,
+                    radius = 2.8f,
+                    center = Offset(cx, cy)
+                )
+            }
+        }
+    }
 }

@@ -81,6 +81,51 @@ object GeoMath {
         return normalizeAngle(fromDeg + shortestAngleDelta(fromDeg, toDeg) * t.coerceIn(0f, 1f))
     }
 
+    fun compassDirectionLabel(bearingDeg: Float): String {
+        val deg = normalizeAngle(bearingDeg)
+        return when {
+            deg < 22.5f || deg >= 337.5f -> "Utara"
+            deg < 67.5f -> "Timur Laut"
+            deg < 112.5f -> "Timur"
+            deg < 157.5f -> "Tenggara"
+            deg < 202.5f -> "Selatan"
+            deg < 247.5f -> "Barat Daya"
+            deg < 292.5f -> "Barat"
+            else -> "Barat Laut"
+        }
+    }
+
+    fun compassShortCode(bearingDeg: Float): String {
+        val deg = normalizeAngle(bearingDeg)
+        return when {
+            deg < 22.5f || deg >= 337.5f -> "U"
+            deg < 67.5f -> "TL"
+            deg < 112.5f -> "T"
+            deg < 157.5f -> "TG"
+            deg < 202.5f -> "S"
+            deg < 247.5f -> "BD"
+            deg < 292.5f -> "B"
+            else -> "BL"
+        }
+    }
+
+    fun formatCoordinates(latLon: LatLon): String {
+        return String.format(java.util.Locale.US, "%.5f, %.5f", latLon.lat, latLon.lon)
+    }
+
+    fun formatLatLonHemisphere(latLon: LatLon): String {
+        val latDir = if (latLon.lat >= 0) "LU" else "LS"
+        val lonDir = if (latLon.lon >= 0) "BT" else "BB"
+        return String.format(
+            java.util.Locale.US,
+            "%.4f° %s • %.4f° %s",
+            kotlin.math.abs(latLon.lat),
+            latDir,
+            kotlin.math.abs(latLon.lon),
+            lonDir
+        )
+    }
+
     fun pointToSegmentDistanceMeters(p: LatLon, a: LatLon, b: LatLon): Double {
         val (px, py) = toLocalMeters(p, a.lat, a.lon)
         val (bx, by) = toLocalMeters(b, a.lat, a.lon)
@@ -91,7 +136,184 @@ object GeoMath {
         val projY = t * by
         return hypot((px - projX).toDouble(), (py - projY).toDouble())
     }
+
+    fun computeNavigationAutoZoom(
+        speedKmh: Int,
+        distanceToTurnMeters: Double,
+        nextManeuver: ManeuverType?
+    ): Float {
+        val speedRatio = ((speedKmh - 25f) / 55f).coerceIn(0f, 1f)
+        val speedZoom = 1.38f - speedRatio * (1.38f - 0.80f)
+
+        val isSignificantTurn = nextManeuver != null &&
+            nextManeuver != ManeuverType.STRAIGHT &&
+            nextManeuver != ManeuverType.START
+        if (!isSignificantTurn || distanceToTurnMeters > 160.0) {
+            return speedZoom
+        }
+
+        val turnFactor = ((160.0 - distanceToTurnMeters) / 115.0).toFloat().coerceIn(0f, 1f)
+        val turnZoom = 1.62f
+        return speedZoom + (turnZoom - speedZoom) * turnFactor
+    }
+
+    data class MapScaleInfo(
+        val meters: Int,
+        val label: String,
+        val widthPx: Float
+    )
+
+    fun computeMapScaleBar(
+        zoom: Float,
+        maxBarWidthPx: Float,
+        screenHeightPx: Float = 2200f,
+        useImperial: Boolean = false
+    ): MapScaleInfo {
+        val zoomClamped = zoom.coerceIn(0.18f, 3.2f)
+        val camDist = 640f / zoomClamped
+        val focalPx = screenHeightPx.coerceAtLeast(600f) * 1.15f
+        val metersPerPx = (camDist / focalPx).coerceAtLeast(0.05f)
+        val maxMeters = (maxBarWidthPx.coerceAtLeast(40f) * metersPerPx)
+
+        if (useImperial) {
+            val maxFeet = maxMeters * 3.28084f
+            val feetSteps = intArrayOf(50, 100, 200, 500, 1000, 2640, 5280, 10560, 26400)
+            val snappedFeet = feetSteps.lastOrNull { it <= maxFeet } ?: feetSteps.first()
+            val label = when {
+                snappedFeet == 2640 -> "0.5 mi"
+                snappedFeet >= 5280 -> "${snappedFeet / 5280} mi"
+                else -> "$snappedFeet ft"
+            }
+            val snappedMetersFloat = snappedFeet / 3.28084f
+            val widthPx = (snappedMetersFloat / metersPerPx).coerceIn(28f, maxBarWidthPx.coerceAtLeast(28f))
+            return MapScaleInfo(meters = snappedMetersFloat.toInt(), label = label, widthPx = widthPx)
+        }
+
+        val steps = intArrayOf(10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
+        val snappedMeters = steps.lastOrNull { it <= maxMeters } ?: steps.first()
+        val label = if (snappedMeters >= 1000) {
+            "${snappedMeters / 1000} km"
+        } else {
+            "$snappedMeters m"
+        }
+        val widthPx = (snappedMeters / metersPerPx).coerceIn(28f, maxBarWidthPx.coerceAtLeast(28f))
+        return MapScaleInfo(meters = snappedMeters, label = label, widthPx = widthPx)
+    }
+
+    fun classifyGpsStatus(
+        hasLocationPermission: Boolean,
+        hasRealGpsFix: Boolean,
+        gpsAccuracyMeters: Float,
+        isSimulatingDrive: Boolean
+    ): GpsSignalStatus = when {
+        isSimulatingDrive -> GpsSignalStatus.SIMULATING
+        !hasLocationPermission -> GpsSignalStatus.NO_PERMISSION
+        !hasRealGpsFix -> GpsSignalStatus.SEARCHING
+        gpsAccuracyMeters <= 15f -> GpsSignalStatus.ACCURATE
+        gpsAccuracyMeters <= 40f -> GpsSignalStatus.MODERATE
+        else -> GpsSignalStatus.WEAK
+    }
+
+    fun computeUpcomingTurnGuidance(
+        steps: List<RouteStep>,
+        activeStepIndex: Int,
+        distanceToNextVertexMeters: Double
+    ): LaneGuidanceInfo {
+        if (steps.isEmpty()) {
+            return LaneGuidanceInfo(
+                upcomingStep = null,
+                distanceToUpcomingTurnMeters = distanceToNextVertexMeters.coerceAtLeast(0.0),
+                afterTurnStep = null,
+                distanceAfterTurnMeters = 0.0,
+                highlightedLanes = setOf(1),
+                laneInstruction = "Tetap di jalur lurus",
+                isApproachingTurn = false
+            )
+        }
+
+        val safeActive = activeStepIndex.coerceIn(0, steps.lastIndex)
+        if (safeActive >= steps.lastIndex) {
+            val last = steps.last()
+            return LaneGuidanceInfo(
+                upcomingStep = last,
+                distanceToUpcomingTurnMeters = 0.0,
+                afterTurnStep = null,
+                distanceAfterTurnMeters = 0.0,
+                highlightedLanes = setOf(2),
+                laneInstruction = "Siap menepi di tujuan",
+                isApproachingTurn = true
+            )
+        }
+
+        var distAccum = distanceToNextVertexMeters.coerceAtLeast(0.0)
+        var turnIdx = safeActive + 1
+        while (turnIdx < steps.lastIndex &&
+            (steps[turnIdx].maneuver == ManeuverType.STRAIGHT || steps[turnIdx].maneuver == ManeuverType.START)
+        ) {
+            distAccum += steps[turnIdx].distanceToNextMeters.coerceAtLeast(0.0)
+            turnIdx++
+        }
+
+        val upcoming = steps[turnIdx]
+        var afterDist = 0.0
+        var afterIdx: Int? = null
+        if (turnIdx < steps.lastIndex) {
+            var cursor = turnIdx + 1
+            afterDist += upcoming.distanceToNextMeters.coerceAtLeast(0.0)
+            while (cursor < steps.lastIndex &&
+                (steps[cursor].maneuver == ManeuverType.STRAIGHT || steps[cursor].maneuver == ManeuverType.START)
+            ) {
+                afterDist += steps[cursor].distanceToNextMeters.coerceAtLeast(0.0)
+                cursor++
+            }
+            afterIdx = cursor
+        }
+        val afterStep = afterIdx?.let { steps.getOrNull(it) }
+
+        val (lanes, laneText) = when (upcoming.maneuver) {
+            ManeuverType.LEFT, ManeuverType.SHARP_LEFT -> setOf(0) to "Gunakan lajur kiri"
+            ManeuverType.SLIGHT_LEFT -> setOf(0, 1) to "Ambil lajur kiri / tengah"
+            ManeuverType.RIGHT, ManeuverType.SHARP_RIGHT -> setOf(2) to "Gunakan lajur kanan"
+            ManeuverType.SLIGHT_RIGHT -> setOf(1, 2) to "Ambil lajur tengah / kanan"
+            ManeuverType.ROUNDABOUT -> setOf(0, 1) to "Masuk lajur bundaran"
+            ManeuverType.ARRIVE -> setOf(2) to "Siap menepi di tujuan"
+            ManeuverType.STRAIGHT, ManeuverType.START -> setOf(1) to "Tetap di lajur lurus"
+        }
+
+        val isSignificantTurn = upcoming.maneuver != ManeuverType.STRAIGHT &&
+            upcoming.maneuver != ManeuverType.START
+        val approaching = isSignificantTurn && distAccum <= 180.0
+
+        return LaneGuidanceInfo(
+            upcomingStep = upcoming,
+            distanceToUpcomingTurnMeters = distAccum,
+            afterTurnStep = afterStep,
+            distanceAfterTurnMeters = afterDist,
+            highlightedLanes = lanes,
+            laneInstruction = laneText,
+            isApproachingTurn = approaching
+        )
+    }
 }
+
+enum class GpsSignalStatus {
+    NO_PERMISSION,
+    SEARCHING,
+    ACCURATE,
+    MODERATE,
+    WEAK,
+    SIMULATING
+}
+
+data class LaneGuidanceInfo(
+    val upcomingStep: RouteStep?,
+    val distanceToUpcomingTurnMeters: Double,
+    val afterTurnStep: RouteStep?,
+    val distanceAfterTurnMeters: Double,
+    val highlightedLanes: Set<Int>,
+    val laneInstruction: String,
+    val isApproachingTurn: Boolean
+)
 
 class Projection3D(
     val camera: MapCamera3D,
@@ -106,7 +328,7 @@ class Projection3D(
     private val cosP = cos(pitchRad).toFloat()
     private val sinP = sin(pitchRad).toFloat()
 
-    private val zoomClamped = camera.zoom.coerceIn(0.35f, 3.2f)
+    private val zoomClamped = camera.zoom.coerceIn(0.18f, 3.2f)
     private val camDist = 640f / zoomClamped
     private val focalPx = (height.coerceAtLeast(600f)) * 1.15f
     private val centerX = width * 0.5f
@@ -157,6 +379,34 @@ class Projection3D(
         val dLat = northM / 111320.0
         val dLon = eastM / GeoMath.metersPerDegLon(camera.centerLat)
         return dLat to dLon
+    }
+
+    /**
+     * Converts a 2D screen tap/long-press coordinate (sx, sy) back to a ground-plane LatLon,
+     * accounting for 3D perspective pitch, camera bearing, and zoom.
+     */
+    fun unprojectScreenToLatLon(sx: Float, sy: Float): LatLon? {
+        val dy = anchorY - sy
+        val denom = focalPx * cosP - dy * sinP
+        if (denom <= focalPx * 0.08f) return null
+
+        val camForward = (dy * camDist) / denom
+        val zEye = camDist + camForward * sinP
+        if (zEye < 38f) return null
+
+        val scale = focalPx / zEye
+        val camRight = (sx - centerX) / scale
+
+        val eastM = camRight * cosB + camForward * sinB
+        val northM = -camRight * sinB + camForward * cosB
+        if (hypot(eastM.toDouble(), northM.toDouble()) > 30_000.0) return null
+
+        return GeoMath.offsetByMeters(
+            camera.centerLat,
+            camera.centerLon,
+            eastM.toDouble(),
+            northM.toDouble()
+        )
     }
 
     fun distanceToCamera(lat: Double, lon: Double): Float {

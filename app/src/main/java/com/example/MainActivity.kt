@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -18,17 +19,22 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.ActiveOverlay
 import com.example.ui.MapCanvas3D
+import com.example.ui.NavPhase
 import com.example.ui.NavViewModel
 import com.example.ui.NavigationHudOverlay
+import com.example.ui.NavigationMenuOverlay
 import com.example.ui.OfflineMapsManagerScreen
 import com.example.ui.ReportHazardSheetOverlay
+import com.example.ui.RouteStepsSheetOverlay
 import com.example.ui.SearchDestinationOverlay
 import com.example.ui.TripAndHazardHistoryScreen
 import com.example.ui.VehiclePickerSheetOverlay
@@ -70,6 +76,15 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
         }
     }
 
+    val view = LocalView.current
+    val shouldKeepScreenOn = state.navPhase == NavPhase.NAVIGATING && state.preferences.keepScreenOn
+    DisposableEffect(view, shouldKeepScreenOn) {
+        view.keepScreenOn = shouldKeepScreenOn
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
+
     VeloWayTheme(nightMode = state.preferences.nightMode) {
         Box(modifier = Modifier.fillMaxSize()) {
             // Core 3D Perspective Offline Vector Map Canvas
@@ -82,15 +97,24 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 routeOptions = state.routeOptions,
                 selectedRouteIndex = state.selectedRouteIndex,
                 hazards = state.hazards,
+                droppedPin = state.droppedPin,
+                waypoints = state.waypoints,
+                selectedPoiId = state.selectedPoiPreview?.id,
                 onPan = viewModel::onMapPan,
                 onZoom = viewModel::onMapZoom,
+                onRotate = viewModel::onMapRotate,
                 onPoiTapped = viewModel::selectPoi,
-                onHazardTapped = { hz -> viewModel.upvoteHazard(hz.id) }
+                onHazardTapped = { hz -> viewModel.upvoteHazard(hz.id) },
+                onDroppedPinTapped = viewModel::openDroppedPinInfo,
+                onVehicleTapped = viewModel::openMyLocationInfo,
+                onMapLongPress = viewModel::onMapLongPress,
+                onInvalidLongPress = viewModel::onInvalidMapLongPress
             )
 
             // Signature Waze-Style HUD Overlay
             NavigationHudOverlay(
                 state = state,
+                onOpenMenu = { viewModel.openOverlay(ActiveOverlay.MENU) },
                 onOpenSearch = { viewModel.openOverlay(ActiveOverlay.SEARCH) },
                 onOpenShortcutPicker = viewModel::openShortcutPicker,
                 onOpenOfflineMaps = { viewModel.openOverlay(ActiveOverlay.OFFLINE_MAPS) },
@@ -101,10 +125,15 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 onToggleNightMode = viewModel::toggleNightMode,
                 onToggleVoice = viewModel::toggleVoiceGuidance,
                 onRecenter = viewModel::recenterCamera,
+                onCompassClick = viewModel::onCompassClick,
                 onSelectQuickPlace = viewModel::selectSavedPlace,
                 onSelectRouteOption = viewModel::selectRouteOption,
                 onToggleAvoidHazards = viewModel::toggleAvoidHazards,
                 onSaveRouteDestination = viewModel::saveCurrentRouteDestination,
+                onOpenRouteSteps = { viewModel.openOverlay(ActiveOverlay.ROUTE_STEPS) },
+                onOpenRouteDetails = viewModel::openRouteDetailsSheet,
+                onToggleRouteOverview = viewModel::toggleRouteOverview,
+                onToggleAutoZoom = viewModel::toggleAutoZoom,
                 onStartNavigation = viewModel::startNavigation,
                 onStopNavigation = viewModel::stopNavigation,
                 onRequestLocationPermission = {
@@ -116,7 +145,20 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                     )
                 },
                 onDismissPermissionCard = viewModel::dismissPermissionCard,
-                onUpvoteHazard = viewModel::upvoteHazard
+                onUpvoteHazard = viewModel::upvoteHazard,
+                onOpenWaypointPicker = viewModel::openWaypointPicker,
+                onRemoveWaypoint = viewModel::removeWaypoint,
+                onStartRouteFromPreviewedPoi = viewModel::startRouteFromPreviewedPoi,
+                onAddPreviewedPoiAsWaypoint = viewModel::addPreviewedPoiAsWaypoint,
+                onToggleSavePreviewedPoi = viewModel::toggleSavePreviewedPoi,
+                onDismissPoiPreview = viewModel::dismissPoiPreview,
+                onOpenMyLocationInfo = viewModel::openMyLocationInfo,
+                onOpenDroppedPinInfo = viewModel::openDroppedPinInfo,
+                onDismissInfoCard = viewModel::dismissInfoCard,
+                onToggleSaveInfoLocation = viewModel::toggleSaveActiveInfoLocation,
+                onStartRouteFromDroppedPin = viewModel::startRouteFromDroppedPin,
+                onAddDroppedPinAsWaypoint = viewModel::addDroppedPinAsWaypoint,
+                onNotifyMessage = viewModel::notifyMessage
             )
 
             // Search Destination Screen
@@ -140,6 +182,7 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                     onDeleteCustomPlace = viewModel::deleteSavedCustomPlace,
                     onStartShortcutPicker = viewModel::openShortcutPicker,
                     onCancelShortcutPicker = viewModel::cancelShortcutPicker,
+                    onCancelWaypointPicker = viewModel::cancelWaypointPicker,
                     onClose = viewModel::closeOverlay
                 )
             }
@@ -182,9 +225,41 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 TripAndHazardHistoryScreen(
                     trips = state.tripHistory,
                     hazards = state.hazards,
+                    distanceUnit = state.preferences.distanceUnit,
                     onClearTrips = viewModel::clearTripHistory,
                     onUpvoteHazard = viewModel::upvoteHazard,
                     onDeleteHazard = viewModel::deleteHazard,
+                    onClose = viewModel::closeHistoryOverlay
+                )
+            }
+
+            // Burger Menu Slide-Up Bottom Sheet (Google Maps style)
+            AnimatedVisibility(
+                visible = state.activeOverlay == ActiveOverlay.MENU,
+                enter = fadeIn(tween(220)) + slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) { it },
+                exit = fadeOut(tween(180)) + slideOutVertically(
+                    animationSpec = tween(220)
+                ) { it }
+            ) {
+                NavigationMenuOverlay(
+                    state = state,
+                    onOpenTripHistory = viewModel::openHistoryFromMenu,
+                    onSelectSavedPlace = viewModel::selectSavedPlace,
+                    onToggleFavoritePlace = viewModel::toggleFavoritePlace,
+                    onSelectDistanceUnit = viewModel::setDistanceUnit,
+                    onSelectSpeedTolerance = viewModel::setSpeedAlertTolerance,
+                    onToggleKeepScreenOn = viewModel::setKeepScreenOn,
+                    onToggleNightMode = viewModel::toggleNightMode,
+                    onToggle3DMode = viewModel::toggle3DMode,
+                    onToggleAvoidHazards = viewModel::toggleAvoidHazards,
+                    onSelectVoiceVerbosity = viewModel::setVoiceVerbosity,
+                    onSelectVoiceRate = viewModel::setVoiceSpeechRate,
+                    onTestVoice = viewModel::testVoiceGuidance,
                     onClose = viewModel::closeOverlay
                 )
             }
@@ -198,6 +273,27 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 VehiclePickerSheetOverlay(
                     selectedAvatar = state.preferences.vehicleAvatar,
                     onSelectAvatar = viewModel::selectVehicleAvatar,
+                    onClose = viewModel::closeOverlay
+                )
+            }
+
+            // Complete Turn-by-Turn Route Steps Sheet
+            AnimatedVisibility(
+                visible = state.activeOverlay == ActiveOverlay.ROUTE_STEPS,
+                enter = fadeIn(tween(220)) + slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) { it },
+                exit = fadeOut(tween(180)) + slideOutVertically(
+                    animationSpec = tween(220)
+                ) { it }
+            ) {
+                RouteStepsSheetOverlay(
+                    state = state,
+                    onStepClick = viewModel::focusCameraOnStep,
+                    onFocusLocation = viewModel::focusCameraOnLocation,
                     onClose = viewModel::closeOverlay
                 )
             }
