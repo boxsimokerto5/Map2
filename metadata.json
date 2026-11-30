@@ -1,0 +1,6 @@
+{
+  "name": "VeloWay",
+  "description": "Offline 3D GPS navigation and live map tracking app with turn-by-turn routing, hazard reports, and offline regional vector maps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
