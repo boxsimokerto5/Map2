@@ -1,0 +1,262 @@
+package com.example
+
+import com.example.data.local.UserPreferences
+import com.example.map.ComputedRoute
+import com.example.map.HazardType
+import com.example.map.LatLon
+import com.example.map.ManeuverType
+import com.example.map.MapLibreStyles
+import com.example.map.PoiCategory
+import com.example.map.RouteStep
+import com.example.ui.GpsSignalQuality
+import com.example.ui.NavPhase
+import com.example.ui.NavUiState
+import com.example.ui.TurnUrgency
+import com.example.ui.computeGpsVisualStatus
+import com.example.ui.computeLaneGuidance
+import com.example.ui.fromMapLibreZoom
+import com.example.ui.toMapLibreZoom
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NavigationFeaturesTest {
+
+    private fun buildSampleRoute(): ComputedRoute {
+        val steps = listOf(
+            RouteStep(
+                nodeIndex = 0,
+                lat = -7.2674,
+                lon = 112.7410,
+                maneuver = ManeuverType.START,
+                roadName = "Jl. Basuki Rahmat",
+                distanceToNextMeters = 120.0,
+                speedLimitKmh = 60,
+                instruction = "Mulai di Jl. Basuki Rahmat"
+            ),
+            RouteStep(
+                nodeIndex = 1,
+                lat = -7.2663,
+                lon = 112.7410,
+                maneuver = ManeuverType.STRAIGHT,
+                roadName = "Jl. Basuki Rahmat",
+                distanceToNextMeters = 80.0,
+                speedLimitKmh = 60,
+                instruction = "Lurus di Jl. Basuki Rahmat"
+            ),
+            RouteStep(
+                nodeIndex = 2,
+                lat = -7.2655,
+                lon = 112.7410,
+                maneuver = ManeuverType.LEFT,
+                roadName = "Jl. Pemuda",
+                distanceToNextMeters = 140.0,
+                speedLimitKmh = 60,
+                instruction = "Belok kiri ke Jl. Pemuda"
+            ),
+            RouteStep(
+                nodeIndex = 3,
+                lat = -7.2655,
+                lon = 112.7397,
+                maneuver = ManeuverType.RIGHT,
+                roadName = "Jl. Panglima Sudirman",
+                distanceToNextMeters = 90.0,
+                speedLimitKmh = 80,
+                instruction = "Belok kanan ke Jl. Panglima Sudirman"
+            ),
+            RouteStep(
+                nodeIndex = 4,
+                lat = -7.2647,
+                lon = 112.7397,
+                maneuver = ManeuverType.ARRIVE,
+                roadName = "Tunjungan Plaza",
+                distanceToNextMeters = 0.0,
+                speedLimitKmh = 40,
+                instruction = "Tiba di Tunjungan Plaza"
+            )
+        )
+        return ComputedRoute(
+            id = "test_route",
+            label = "Rute Utama",
+            destinationName = "Tunjungan Plaza",
+            destinationAddress = "Jl. Basuki Rahmat, Surabaya",
+            polyline = steps.map { LatLon(it.lat, it.lon) },
+            steps = steps,
+            totalDistanceMeters = 430.0,
+            estimatedDurationSeconds = 55,
+            avoidsHazardCount = 0
+        )
+    }
+
+    @Test
+    fun computeLaneGuidance_returnsNullWhenNotNavigating() {
+        val state = NavUiState(
+            navPhase = NavPhase.ROUTE_PREVIEW,
+            selectedRouteIndex = 0,
+            routeOptions = listOf(buildSampleRoute())
+        )
+        assertNull(computeLaneGuidance(state))
+    }
+
+    @Test
+    fun computeLaneGuidance_looksAheadPastStraightSegmentInActiveAndSimulationModes() {
+        val route = buildSampleRoute()
+
+        // Active mode: currently at step 0, next node (step 1) is STRAIGHT with 80m to step 2 (LEFT),
+        // plus 60m to step 1 => total 140m to real LEFT turn -> APPROACHING
+        val activeState = NavUiState(
+            navPhase = NavPhase.NAVIGATING,
+            isSimulatingDrive = false,
+            routeOptions = listOf(route),
+            selectedRouteIndex = 0,
+            activeStepIndex = 0,
+            distanceToNextTurnMeters = 60.0,
+            currentRoadName = "Jl. Kayoon",
+            speedLimitKmh = 60
+        )
+        val activeGuidance = computeLaneGuidance(activeState)
+        assertNotNull(activeGuidance)
+        assertEquals(ManeuverType.LEFT, activeGuidance!!.upcomingTurnStep.maneuver)
+        assertEquals(140.0, activeGuidance.distanceToTurnMeters, 0.1)
+        assertEquals(TurnUrgency.APPROACHING, activeGuidance.urgency)
+        assertEquals(3, activeGuidance.laneCount)
+        assertEquals(setOf(0), activeGuidance.recommendedLanes)
+        assertEquals(ManeuverType.RIGHT, activeGuidance.afterTurnStep?.maneuver)
+
+        // Simulation mode: 45m from LEFT turn -> IMMINENT urgency
+        val simState = activeState.copy(
+            isSimulatingDrive = true,
+            activeStepIndex = 1,
+            distanceToNextTurnMeters = 45.0
+        )
+        val simGuidance = computeLaneGuidance(simState)
+        assertNotNull(simGuidance)
+        assertEquals(ManeuverType.LEFT, simGuidance!!.upcomingTurnStep.maneuver)
+        assertEquals(TurnUrgency.IMMINENT, simGuidance.urgency)
+        assertTrue(simGuidance.laneWarningTitle.contains("Sekarang"))
+        assertTrue(simGuidance.approachProgress > 0.7f)
+    }
+
+    @Test
+    fun computeLaneGuidance_scalesLaneCountAndRightTurnRecommendation() {
+        val route = buildSampleRoute()
+        val highwayState = NavUiState(
+            navPhase = NavPhase.NAVIGATING,
+            isSimulatingDrive = true,
+            routeOptions = listOf(route),
+            selectedRouteIndex = 0,
+            activeStepIndex = 2,
+            distanceToNextTurnMeters = 220.0,
+            currentRoadName = "Jl. Tol Waru",
+            speedLimitKmh = 80
+        )
+        val guidance = computeLaneGuidance(highwayState)!!
+        assertEquals(ManeuverType.RIGHT, guidance.upcomingTurnStep.maneuver)
+        assertEquals(4, guidance.laneCount)
+        assertEquals(setOf(3), guidance.recommendedLanes)
+        assertEquals(TurnUrgency.NORMAL, guidance.urgency)
+        assertEquals(ManeuverType.ARRIVE, guidance.afterTurnStep?.maneuver)
+    }
+
+    @Test
+    fun computeGpsVisualStatus_coversAllSignalTiers() {
+        val sim = computeGpsVisualStatus(
+            NavUiState(isSimulatingDrive = true, hasLocationPermission = true, hasRealGpsFix = true)
+        )
+        assertEquals(GpsSignalQuality.SIMULATING, sim.quality)
+        assertEquals("Simulasi Rute", sim.label)
+        assertTrue(sim.isPulsing)
+
+        val noPerm = computeGpsVisualStatus(
+            NavUiState(hasLocationPermission = false, hasRealGpsFix = false)
+        )
+        assertEquals(GpsSignalQuality.NO_PERMISSION, noPerm.quality)
+        assertEquals("GPS Nonaktif", noPerm.label)
+        assertEquals(0, noPerm.signalBars)
+        assertFalse(noPerm.isPulsing)
+
+        val searching = computeGpsVisualStatus(
+            NavUiState(hasLocationPermission = true, hasRealGpsFix = false, gpsAccuracyMeters = 8f)
+        )
+        assertEquals(GpsSignalQuality.SEARCHING, searching.quality)
+        assertEquals("Mencari Sinyal...", searching.label)
+        assertTrue(searching.isPulsing)
+
+        val accurate = computeGpsVisualStatus(
+            NavUiState(hasLocationPermission = true, hasRealGpsFix = true, gpsAccuracyMeters = 5f)
+        )
+        assertEquals(GpsSignalQuality.ACCURATE, accurate.quality)
+        assertEquals("Akurat ±5 m", accurate.label)
+        assertEquals(3, accurate.signalBars)
+        assertFalse(accurate.isPulsing)
+
+        val good = computeGpsVisualStatus(
+            NavUiState(hasLocationPermission = true, hasRealGpsFix = true, gpsAccuracyMeters = 18f)
+        )
+        assertEquals(GpsSignalQuality.GOOD, good.quality)
+        assertEquals("GPS Baik ±18 m", good.label)
+        assertEquals(2, good.signalBars)
+
+        val weak = computeGpsVisualStatus(
+            NavUiState(hasLocationPermission = true, hasRealGpsFix = true, gpsAccuracyMeters = 42f)
+        )
+        assertEquals(GpsSignalQuality.WEAK, weak.quality)
+        assertEquals("Sinyal Lemah ±42 m", weak.label)
+        assertEquals(1, weak.signalBars)
+        assertTrue(weak.isPulsing)
+    }
+
+    @Test
+    fun userPreferences_countsActiveLayerFiltersAccurately() {
+        val defaultPrefs = UserPreferences()
+        assertEquals(0, defaultPrefs.activeLayerFilterCount)
+
+        val filteredPrefs = defaultPrefs.copy(
+            hiddenPoiCategories = setOf(PoiCategory.FUEL, PoiCategory.PARKING),
+            hiddenHazardTypes = setOf(HazardType.POLICE),
+            showStreetLabels = false,
+            show3DBuildings = false
+        )
+        assertEquals(5, filteredPrefs.activeLayerFilterCount)
+    }
+
+    @Test
+    fun mapLibreZoomConversion_roundTripsCleanly() {
+        val sampleZooms = listOf(0.25f, 0.72f, 1.05f, 1.45f, 2.2f)
+        sampleZooms.forEach { z ->
+            val mlZoom = toMapLibreZoom(z)
+            assertTrue(mlZoom in 12.0..18.0)
+            val roundTrip = fromMapLibreZoom(mlZoom)
+            assertEquals(z, roundTrip, 0.001f)
+        }
+        assertEquals(MapLibreStyles.DAY_STYLE_URL, MapLibreStyles.styleUrlFor(nightMode = false))
+        assertEquals(MapLibreStyles.NIGHT_STYLE_URL, MapLibreStyles.styleUrlFor(nightMode = true))
+    }
+
+    @Test
+    fun chaseCameraLookaheadBearing_alignsRoadStraightAheadOverShortStubs() {
+        val polyline = listOf(
+            LatLon(-7.26740, 112.74100),
+            LatLon(-7.26738, 112.74104), // 4m tiny curb connector angled ~63 deg
+            LatLon(-7.26650, 112.74104)  // ~98m straight North (0 deg)
+        )
+        val lookahead = com.example.map.GeoMath.computePolylineLookaheadBearing(
+            polyline = polyline,
+            segmentIndex = 0,
+            distanceIntoSegmentM = 0.0,
+            lookaheadMeters = 26.0
+        )
+        assertNotNull(lookahead)
+        assertTrue("Expected lookahead bearing near North (~0 deg), got $lookahead", lookahead!! < 15f || lookahead > 345f)
+
+        val cityChaseZoom = com.example.map.GeoMath.computeNavigationAutoZoom(
+            speedKmh = 40,
+            distanceToTurnMeters = 250.0,
+            nextManeuver = ManeuverType.STRAIGHT
+        )
+        assertTrue("Expected MapLibre zoom >= 16.5 for Waze chase view", toMapLibreZoom(cityChaseZoom) >= 16.5)
+    }
+}

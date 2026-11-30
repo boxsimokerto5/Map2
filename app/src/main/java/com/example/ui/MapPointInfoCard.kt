@@ -96,26 +96,27 @@ fun MapPointInfoBottomCard(
         is MapPointInfoCard.DroppedPinInfo -> GeoMath.bearingDegrees(state.vehiclePosition, card.pin.latLon)
     }
     val compassDirection = remember(compassDeg) { GeoMath.compassDirectionLabel(compassDeg) }
+    val gpsStatus = computeGpsVisualStatus(state)
     val accuracyMeters = state.gpsAccuracyMeters.roundToInt().coerceAtLeast(1)
-    val accuracyQuality = when {
-        !state.hasRealGpsFix -> "Posisi Offline"
-        accuracyMeters <= 12 -> "Sangat Akurat"
-        accuracyMeters <= 30 -> "Baik"
-        else -> "Perkiraan"
+    val accuracyQuality = when (gpsStatus.quality) {
+        GpsSignalQuality.SIMULATING -> "Simulasi Rute"
+        GpsSignalQuality.NO_PERMISSION -> "GPS Nonaktif"
+        GpsSignalQuality.SEARCHING -> "Mencari Sinyal..."
+        GpsSignalQuality.WEAK -> "Sinyal Lemah"
+        GpsSignalQuality.GOOD -> "GPS Baik"
+        GpsSignalQuality.ACCURATE -> "Sangat Akurat"
     }
 
-    val accent = if (isMyLocation) {
-        if (state.hasRealGpsFix) NeonMint else PoliceBlue
-    } else {
-        HazardRed
+    val gpsAccent = when (gpsStatus.quality) {
+        GpsSignalQuality.ACCURATE, GpsSignalQuality.GOOD -> NeonMint
+        GpsSignalQuality.SEARCHING, GpsSignalQuality.WEAK -> AmberAlert
+        GpsSignalQuality.NO_PERMISSION -> HazardRed
+        GpsSignalQuality.SIMULATING -> PoliceBlue
     }
 
-    val statusLabel = when {
-        isMyLocation && state.isSimulatingDrive -> "Simulasi Aktif"
-        isMyLocation && state.hasRealGpsFix -> "GPS Aktif"
-        isMyLocation -> "Posisi Offline"
-        else -> "Pin Peta"
-    }
+    val accent = if (isMyLocation) gpsAccent else HazardRed
+
+    val statusLabel = if (isMyLocation) gpsStatus.label else "Pin Peta"
 
     val title = when (card) {
         is MapPointInfoCard.MyLocation -> "Lokasi Saya Saat Ini"

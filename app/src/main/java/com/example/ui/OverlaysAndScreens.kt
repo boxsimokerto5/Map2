@@ -1001,6 +1001,7 @@ fun ReportHazardSheetOverlay(
 @Composable
 fun OfflineMapsManagerScreen(
     regions: List<OfflineRegionEntity>,
+    cachedOsmRegionIds: Set<String> = emptySet(),
     downloadingRegionId: String?,
     downloadProgress: Float,
     onDownloadRegion: (String) -> Unit,
@@ -1042,9 +1043,9 @@ fun OfflineMapsManagerScreen(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
                 }
                 Column {
-                    Text("Peta Offline Seluruh Indonesia", style = MaterialTheme.typography.titleLarge)
+                    Text("Peta OSM & Offline Indonesia", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "${regions.size} kota besar Indonesia terpasang • siap luar kota tanpa kuota",
+                        "${regions.size} kota besar siap rute offline • unduh tile OpenStreetMap per kota",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1152,6 +1153,7 @@ fun OfflineMapsManagerScreen(
                                 }
                             }
 
+                            val isOsmCached = region.regionId in cachedOsmRegionIds
                             if (isDownloading) {
                                 LinearProgressIndicator(
                                     progress = { downloadProgress },
@@ -1161,16 +1163,17 @@ fun OfflineMapsManagerScreen(
                                         .clip(RoundedCornerShape(50))
                                 )
                                 Text(
-                                    text = "Menyimpan paket vektor offline (${(downloadProgress * 100).toInt()}%)...",
+                                    text = "Mengunduh tile OpenStreetMap (${(downloadProgress * 100).toInt()}%)...",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             } else {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (!region.isDownloaded) {
+                                    if (!isOsmCached) {
                                         Button(
                                             onClick = { onDownloadRegion(region.regionId) },
                                             shape = RoundedCornerShape(14.dp),
@@ -1182,9 +1185,27 @@ fun OfflineMapsManagerScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Unduh Offline (${region.sizeMb} MB)")
+                                            Text("Unduh Tile OSM")
                                         }
-                                    } else if (!region.isActive) {
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = NeonMint,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Tile OSM Siap",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = NeonMint
+                                            )
+                                        }
+                                    }
+                                    if (!region.isActive) {
                                         OutlinedButton(
                                             onClick = { onActivateRegion(region.regionId) },
                                             shape = RoundedCornerShape(14.dp),
@@ -1196,25 +1217,14 @@ fun OfflineMapsManagerScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Gunakan Wilayah Ini")
+                                            Text("Gunakan Wilayah")
                                         }
-                                    } else {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = NeonMint,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Sedang ditampilkan di peta 3D",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = NeonMint
-                                            )
-                                        }
+                                    } else if (isOsmCached) {
+                                        Text(
+                                            text = "• Aktif",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
                                 }
                             }

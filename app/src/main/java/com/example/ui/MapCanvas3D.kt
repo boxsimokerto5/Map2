@@ -52,6 +52,7 @@ import com.example.map.LatLon
 import com.example.map.MapCamera3D
 import com.example.map.OfflineCityVectorPack
 import com.example.map.OfflinePoi
+import com.example.map.PoiCategory
 import com.example.map.ProjectedPoint
 import com.example.map.Projection3D
 import com.example.map.RoadClass
@@ -84,6 +85,10 @@ fun MapCanvas3D(
     droppedPin: DroppedMapPin? = null,
     waypoints: List<WaypointStop> = emptyList(),
     selectedPoiId: String? = null,
+    hiddenPoiCategories: Set<PoiCategory> = emptySet(),
+    hiddenHazardTypes: Set<HazardType> = emptySet(),
+    showStreetLabels: Boolean = true,
+    show3DBuildings: Boolean = true,
     onPan: (Float, Float) -> Unit,
     onZoom: (Float) -> Unit,
     onRotate: (Float) -> Unit,
@@ -121,14 +126,25 @@ fun MapCanvas3D(
         label = "chevron"
     )
 
-    val regionalHazards = remember(hazards, pack.regionId) {
-        hazards.filter { it.regionId == pack.regionId }
+    val visiblePois = remember(pack.pois, hiddenPoiCategories) {
+        pack.pois.filterNot { it.category in hiddenPoiCategories }
     }
 
-    val sortedBuildings = remember(pack.buildings, camera) {
-        val proj = Projection3D(camera, canvasSize.width.toFloat(), canvasSize.height.toFloat())
-        pack.buildings.sortedByDescending { b ->
-            proj.distanceToCamera(b.centroid.lat, b.centroid.lon)
+    val regionalHazards = remember(hazards, pack.regionId, hiddenHazardTypes) {
+        hazards.filter { hz ->
+            val type = HazardType.entries.firstOrNull { it.name == hz.type }
+            hz.regionId == pack.regionId && (type == null || type !in hiddenHazardTypes)
+        }
+    }
+
+    val sortedBuildings = remember(pack.buildings, camera, show3DBuildings) {
+        if (!show3DBuildings) {
+            emptyList()
+        } else {
+            val proj = Projection3D(camera, canvasSize.width.toFloat(), canvasSize.height.toFloat())
+            pack.buildings.sortedByDescending { b ->
+                proj.distanceToCamera(b.centroid.lat, b.centroid.lon)
+            }
         }
     }
 
@@ -148,7 +164,7 @@ fun MapCanvas3D(
                     }
                 }
             }
-            .pointerInput(pack.regionId, camera, regionalHazards, droppedPin, vehiclePosition) {
+            .pointerInput(pack.regionId, camera, visiblePois, regionalHazards, droppedPin, vehiclePosition) {
                 detectTapGestures(
                     onLongPress = { tapOffset ->
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -181,7 +197,7 @@ fun MapCanvas3D(
                             return@detectTapGestures
                         }
 
-                        val tappedPoi = pack.pois.firstOrNull { poi ->
+                        val tappedPoi = visiblePois.firstOrNull { poi ->
                             val p = proj.project(poi.lat, poi.lon, 6f) ?: return@firstOrNull false
                             hypot((p.x - tapOffset.x).toDouble(), (p.y - tapOffset.y).toDouble()) < 62.0
                         }
@@ -279,21 +295,25 @@ fun MapCanvas3D(
         }
 
         // 6. Depth-Sorted 3D Extruded Buildings
-        sortedBuildings.forEach { building ->
-            draw3DBuilding(
-                building = building,
-                projection = projection,
-                palette = palette,
-                pitchDeg = camera.pitchDeg,
-                textMeasurer = textMeasurer
-            )
+        if (show3DBuildings) {
+            sortedBuildings.forEach { building ->
+                draw3DBuilding(
+                    building = building,
+                    projection = projection,
+                    palette = palette,
+                    pitchDeg = camera.pitchDeg,
+                    textMeasurer = textMeasurer
+                )
+            }
         }
 
         // 7. Street Name Labels
-        drawStreetLabels(pack, projection, palette, textMeasurer)
+        if (showStreetLabels) {
+            drawStreetLabels(pack, projection, palette, textMeasurer)
+        }
 
         // 8. Offline POI Pins
-        pack.pois.forEach { poi ->
+        visiblePois.forEach { poi ->
             drawPoiMarker(
                 poi = poi,
                 projection = projection,

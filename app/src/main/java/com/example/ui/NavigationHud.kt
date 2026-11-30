@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
@@ -174,10 +175,14 @@ fun NavigationHudOverlay(
     onToggleSaveInfoLocation: () -> Unit = {},
     onStartRouteFromDroppedPin: () -> Unit = {},
     onAddDroppedPinAsWaypoint: () -> Unit = {},
+    onOpenMapLayers: () -> Unit = {},
+    onGpsStatusClick: () -> Unit = onOpenMyLocationInfo,
     onNotifyMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = VeloWayTheme.mapPalette
+    val gpsStatus = computeGpsVisualStatus(state)
+    val laneGuidance = computeLaneGuidance(state)
 
     Box(
         modifier = modifier
@@ -214,9 +219,11 @@ fun NavigationHudOverlay(
                         regionName = state.activePack.name,
                         nightMode = state.preferences.nightMode,
                         voiceEnabled = state.preferences.voiceEnabled,
+                        gpsStatus = gpsStatus,
                         onMenuClick = onOpenMenu,
                         onSearchClick = onOpenSearch,
                         onOfflineMapsClick = onOpenOfflineMaps,
+                        onGpsStatusClick = onGpsStatusClick,
                         onToggleNightMode = onToggleNightMode,
                         onToggleVoice = onToggleVoice
                     )
@@ -233,36 +240,63 @@ fun NavigationHudOverlay(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Prominent Simulation Mode Pill when simulating drive
+                    // Real-time GPS Status + Mode Pill row during Route Preview & Active/Simulated Navigation
+                    if (state.navPhase != NavPhase.IDLE) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GpsRealtimeStatusChip(
+                                gpsStatus = gpsStatus,
+                                onClick = onGpsStatusClick
+                            )
+
+                            if (state.isSimulatingDrive) {
+                                Surface(
+                                    color = AmberAlert.copy(alpha = 0.94f),
+                                    shape = RoundedCornerShape(50),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.testTag("simulation_mode_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DirectionsCar,
+                                            contentDescription = null,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.simulation_mode_badge),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.Black
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Next Turn / Lane Proximity Warning Pill (Simulation & Active Mode)
                     AnimatedVisibility(
-                        visible = state.isSimulatingDrive,
+                        visible = state.navPhase == NavPhase.NAVIGATING &&
+                            laneGuidance != null &&
+                            laneGuidance.urgency != TurnUrgency.NORMAL,
                         enter = fadeIn() + slideInVertically { -it / 2 },
                         exit = fadeOut() + slideOutVertically { -it / 2 }
                     ) {
-                        Surface(
-                            color = AmberAlert.copy(alpha = 0.94f),
-                            shape = RoundedCornerShape(50),
-                            shadowElevation = 6.dp,
-                            modifier = Modifier.testTag("simulation_mode_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DirectionsCar,
-                                    contentDescription = null,
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "${stringResource(R.string.simulation_mode_badge)} • Pratinjau Rute Aman",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.Black
-                                )
-                            }
+                        laneGuidance?.let { guidance ->
+                            NextTurnWarningBanner(
+                                guidance = guidance,
+                                distanceUnit = state.preferences.distanceUnit,
+                                isSimulating = state.isSimulatingDrive,
+                                onClick = onOpenRouteSteps
+                            )
                         }
                     }
 
@@ -376,9 +410,9 @@ fun NavigationHudOverlay(
                 (state.isFollowingVehicle && !state.isRouteOverview)
             if (showGpsInfoButton) {
                 val isLocationCardActive = state.activeInfoCard is MapPointInfoCard.MyLocation
-                val gpsAccent = if (state.hasRealGpsFix) NeonMint else MaterialTheme.colorScheme.primary
+                val gpsAccent = gpsStatusAccentColor(gpsStatus.quality)
                 Surface(
-                    onClick = onOpenMyLocationInfo,
+                    onClick = onGpsStatusClick,
                     color = if (isLocationCardActive) gpsAccent.copy(alpha = 0.22f) else palette.hudGlass,
                     shape = CircleShape,
                     border = BorderStroke(
@@ -394,15 +428,16 @@ fun NavigationHudOverlay(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
                                 imageVector = Icons.Rounded.GpsFixed,
-                                contentDescription = "Info koordinat & GPS lokasi saya",
+                                contentDescription = "Status GPS: ${gpsStatus.label}",
                                 tint = gpsAccent,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                             Text(
-                                text = "GPS",
+                                text = gpsStatus.shortLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 9.5.sp
+                                fontSize = 8.5.sp,
+                                maxLines = 1
                             )
                         }
                     }
@@ -444,6 +479,63 @@ fun NavigationHudOverlay(
                 }
             }
 
+            // Map Layers Filter Button (POI Categories, Road Reports, 3D Buildings, Street Labels)
+            val activeFilterCount = state.preferences.activeLayerFilterCount
+            val hasActiveFilters = activeFilterCount > 0
+            Box {
+                Surface(
+                    onClick = onOpenMapLayers,
+                    color = if (hasActiveFilters) MaterialTheme.colorScheme.primaryContainer else palette.hudGlass,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        if (hasActiveFilters) 1.5.dp else 1.dp,
+                        if (hasActiveFilters) MaterialTheme.colorScheme.primary else palette.hudBorder
+                    ),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .testTag("map_layers_filter_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.Layers,
+                                contentDescription = "Filter lapisan peta",
+                                tint = if (hasActiveFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Lapisan",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasActiveFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 9.sp
+                            )
+                        }
+                    }
+                }
+                if (hasActiveFilters) {
+                    Surface(
+                        color = AmberAlert,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Color.White),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(18.dp)
+                            .testTag("map_layers_badge_count")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (activeFilterCount > 9) "9+" else "$activeFilterCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Black,
+                                fontSize = 9.sp
+                            )
+                        }
+                    }
+                }
+            }
+
             // 3D / 2D Toggle Button
             Surface(
                 onClick = onToggle3D,
@@ -458,7 +550,7 @@ fun NavigationHudOverlay(
                 Box(contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = if (state.preferences.is3DMode) Icons.Rounded.ViewInAr else Icons.Rounded.Layers,
+                            imageVector = if (state.preferences.is3DMode) Icons.Rounded.ViewInAr else Icons.Rounded.Map,
                             contentDescription = stringResource(R.string.toggle_camera_desc),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
@@ -575,9 +667,8 @@ fun NavigationHudOverlay(
                     speedAlertToleranceKmh = state.preferences.speedAlertToleranceKmh,
                     distanceUnit = state.preferences.distanceUnit,
                     roadName = state.currentRoadName,
-                    hasRealGpsFix = state.hasRealGpsFix,
-                    isSimulating = state.isSimulatingDrive,
-                    onStreetPillClick = onOpenMyLocationInfo
+                    gpsStatus = gpsStatus,
+                    onStreetPillClick = onGpsStatusClick
                 )
             }
         }
@@ -669,9 +760,11 @@ private fun IdleTopSearchBar(
     regionName: String,
     nightMode: Boolean,
     voiceEnabled: Boolean,
+    gpsStatus: GpsVisualStatus,
     onMenuClick: () -> Unit,
     onSearchClick: () -> Unit,
     onOfflineMapsClick: () -> Unit,
+    onGpsStatusClick: () -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit
 ) {
@@ -757,8 +850,11 @@ private fun IdleTopSearchBar(
             }
         }
 
-        // Offline Region Status Chip
+        // Offline Region + Real-Time GPS Status Chips
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -795,8 +891,89 @@ private fun IdleTopSearchBar(
                     )
                 }
             }
+
+            GpsRealtimeStatusChip(
+                gpsStatus = gpsStatus,
+                onClick = onGpsStatusClick
+            )
         }
     }
+}
+
+@Composable
+private fun GpsRealtimeStatusChip(
+    gpsStatus: GpsVisualStatus,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = VeloWayTheme.mapPalette
+    val accent = gpsStatusAccentColor(gpsStatus.quality)
+    val pulseTransition = rememberInfiniteTransition(label = "gps_signal_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.32f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "gps_dot_alpha"
+    )
+    val dotAlpha = if (gpsStatus.isPulsing) pulseAlpha else 1f
+
+    Surface(
+        onClick = onClick,
+        color = palette.hudGlass,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.72f)),
+        shadowElevation = 5.dp,
+        modifier = modifier.testTag("gps_realtime_status_chip")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(accent.copy(alpha = dotAlpha), CircleShape)
+            )
+            // 3-bar signal strength indicator
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val barHeights = listOf(6.dp, 9.dp, 12.dp)
+                barHeights.forEachIndexed { idx, barH ->
+                    val active = idx < gpsStatus.signalBars
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(barH)
+                            .background(
+                                if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                                RoundedCornerShape(1.5.dp)
+                            )
+                    )
+                }
+            }
+            Text(
+                text = gpsStatus.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun gpsStatusAccentColor(quality: GpsSignalQuality): Color = when (quality) {
+    GpsSignalQuality.ACCURATE -> NeonMint
+    GpsSignalQuality.GOOD -> PoliceBlue
+    GpsSignalQuality.SEARCHING, GpsSignalQuality.SIMULATING -> AmberAlert
+    GpsSignalQuality.WEAK, GpsSignalQuality.NO_PERMISSION -> HazardRed
 }
 
 @Composable
@@ -805,17 +982,36 @@ private fun ActiveManeuverBanner(
     onOpenRouteSteps: () -> Unit,
     onStopNavigation: () -> Unit
 ) {
-    val nextStep = state.nextStep ?: state.activeStep
-    val maneuver = nextStep?.maneuver ?: ManeuverType.STRAIGHT
-    val instruction = nextStep?.roadName ?: state.currentRoadName
-    val distText = formatDistanceMeters(state.distanceToNextTurnMeters, state.preferences.distanceUnit)
+    val guidance = computeLaneGuidance(state)
+    val upcomingStep = guidance?.upcomingTurnStep ?: state.nextStep ?: state.activeStep
+    val maneuver = upcomingStep?.maneuver ?: ManeuverType.STRAIGHT
+    val instruction = upcomingStep?.instruction ?: state.currentRoadName
+    val distMeters = guidance?.distanceToTurnMeters ?: state.distanceToNextTurnMeters
+    val distText = formatDistanceMeters(distMeters, state.preferences.distanceUnit)
     val totalSteps = state.selectedRoute?.steps?.size ?: 0
+    val urgency = guidance?.urgency ?: TurnUrgency.NORMAL
+
+    val bannerBg = when (urgency) {
+        TurnUrgency.IMMINENT -> Color(0xFF431608)
+        TurnUrgency.APPROACHING -> Color(0xFF391A06)
+        TurnUrgency.NORMAL -> Color(0xFF331806)
+    }
+    val bannerBorderColor = when (urgency) {
+        TurnUrgency.IMMINENT -> AmberAlert
+        TurnUrgency.APPROACHING -> MaterialTheme.colorScheme.primary
+        TurnUrgency.NORMAL -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+    }
+    val maneuverBoxColor = when (urgency) {
+        TurnUrgency.IMMINENT -> AmberAlert
+        TurnUrgency.APPROACHING -> MaterialTheme.colorScheme.primary
+        TurnUrgency.NORMAL -> MaterialTheme.colorScheme.primary
+    }
 
     Surface(
         onClick = onOpenRouteSteps,
-        color = Color(0xFF331806),
+        color = bannerBg,
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+        border = BorderStroke(if (urgency == TurnUrgency.IMMINENT) 2.dp else 1.5.dp, bannerBorderColor),
         shadowElevation = 12.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -825,32 +1021,53 @@ private fun ActiveManeuverBanner(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp)),
+                        .background(maneuverBoxColor, RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = maneuverIcon(maneuver),
-                        contentDescription = nextStep?.instruction ?: "Arah belokan",
-                        tint = Color.White,
+                        contentDescription = upcomingStep?.instruction ?: "Arah belokan",
+                        tint = if (urgency == TurnUrgency.IMMINENT) Color.Black else Color.White,
                         modifier = Modifier.size(34.dp)
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = distText,
+                            style = MaterialTheme.typography.displaySmall,
+                            color = Color.White
+                        )
+                        Surface(
+                            color = if (state.isSimulatingDrive) AmberAlert.copy(alpha = 0.22f) else NeonMint.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                1.dp,
+                                if (state.isSimulatingDrive) AmberAlert.copy(alpha = 0.7f) else NeonMint.copy(alpha = 0.7f)
+                            )
+                        ) {
+                            Text(
+                                text = if (state.isSimulatingDrive) "SIMULASI" else "AKTIF",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (state.isSimulatingDrive) AmberAlert else NeonMint,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = distText,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = Color.White
-                    )
-                    Text(
-                        text = nextStep?.instruction ?: instruction,
+                        text = instruction,
                         style = MaterialTheme.typography.titleMedium,
                         color = Color(0xFFFFDCC4),
                         maxLines = 2,
@@ -872,8 +1089,26 @@ private fun ActiveManeuverBanner(
                 }
             }
 
-            // Secondary Lane / Next Street Bar + Tap hint for full steps list
-            val afterStep = state.selectedRoute?.steps?.getOrNull(state.activeStepIndex + 2)
+            // Approach progress bar when nearing a turn
+            if (guidance != null && guidance.approachProgress > 0f) {
+                LinearProgressIndicator(
+                    progress = { guidance.approachProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = if (urgency == TurnUrgency.IMMINENT) AmberAlert else NeonMint,
+                    trackColor = Color(0xFF210F03)
+                )
+            }
+
+            // Visual Lane Guidance Strip (Simulation & Active Mode)
+            if (guidance != null) {
+                LaneGuidanceStrip(guidance = guidance)
+            }
+
+            // Secondary Next Street Bar + Tap hint for full steps list
+            val afterStep = guidance?.afterTurnStep
+                ?: state.selectedRoute?.steps?.getOrNull(state.activeStepIndex + 2)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -889,7 +1124,7 @@ private fun ActiveManeuverBanner(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = "Lanjut:",
+                            text = "Berikutnya:",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFFD6B5A0)
                         )
@@ -933,6 +1168,145 @@ private fun ActiveManeuverBanner(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaneGuidanceStrip(guidance: LaneGuidanceInfo) {
+    val activeAccent = when (guidance.urgency) {
+        TurnUrgency.IMMINENT -> AmberAlert
+        TurnUrgency.APPROACHING -> AmberAlert
+        TurnUrgency.NORMAL -> NeonMint
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1A0D04))
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .testTag("lane_guidance_strip"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Visual lane slots
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            guidance.laneManeuvers.forEachIndexed { idx, laneManeuver ->
+                val isRecommended = idx in guidance.recommendedLanes
+                Surface(
+                    color = if (isRecommended) activeAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(
+                        if (isRecommended) 1.5.dp else 1.dp,
+                        if (isRecommended) activeAccent else Color.White.copy(alpha = 0.16f)
+                    ),
+                    modifier = Modifier.size(width = 30.dp, height = 28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = maneuverIcon(laneManeuver),
+                            contentDescription = "Lajur ${idx + 1}",
+                            tint = if (isRecommended) activeAccent else Color.White.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = guidance.laneWarningTitle,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (guidance.urgency == TurnUrgency.NORMAL) Color(0xFFE2E8F0) else activeAccent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun NextTurnWarningBanner(
+    guidance: LaneGuidanceInfo,
+    distanceUnit: DistanceUnit,
+    isSimulating: Boolean,
+    onClick: () -> Unit
+) {
+    val isImminent = guidance.urgency == TurnUrgency.IMMINENT
+    val accent = if (isImminent) HazardRed else AmberAlert
+    val pulseTransition = rememberInfiniteTransition(label = "turn_warning_pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.03f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(480, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "turn_warn_scale"
+    )
+    val distText = formatDistanceMeters(guidance.distanceToTurnMeters, distanceUnit)
+
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.5.dp, accent),
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .scale(if (isImminent) pulseScale else 1f)
+            .testTag("next_turn_warning_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(accent, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = maneuverIcon(guidance.upcomingTurnStep.maneuver),
+                    contentDescription = guidance.laneWarningTitle,
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (isImminent) "BELOK SEKARANG • $distText" else "PERINGATAN BELOKAN • $distText",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                    if (isSimulating) {
+                        Text(
+                            text = "• Simulasi",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = guidance.laneWarningTitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -1194,8 +1568,7 @@ private fun SpeedometerCluster(
     speedAlertToleranceKmh: Int = 5,
     distanceUnit: DistanceUnit = DistanceUnit.KM,
     roadName: String,
-    hasRealGpsFix: Boolean,
-    isSimulating: Boolean,
+    gpsStatus: GpsVisualStatus,
     onStreetPillClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -1308,7 +1681,7 @@ private fun SpeedometerCluster(
             }
         }
 
-        // Current Street & GPS Status Pill (tappable for My Location coordinates/compass)
+        // Current Street & Real-Time GPS Status Pill (tappable for My Location coordinates/compass)
         Surface(
             onClick = onStreetPillClick,
             color = palette.hudGlass,
@@ -1322,11 +1695,7 @@ private fun SpeedometerCluster(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val statusDot = when {
-                    isSimulating -> AmberAlert
-                    hasRealGpsFix -> NeonMint
-                    else -> MaterialTheme.colorScheme.primary
-                }
+                val statusDot = gpsStatusAccentColor(gpsStatus.quality)
                 Box(
                     modifier = Modifier
                         .size(7.dp)
@@ -1338,7 +1707,14 @@ private fun SpeedometerCluster(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 175.dp)
+                    modifier = Modifier.widthIn(max = 140.dp)
+                )
+                Text(
+                    text = "• ${gpsStatus.shortLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = statusDot,
+                    maxLines = 1
                 )
             }
         }

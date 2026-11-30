@@ -142,8 +142,9 @@ object GeoMath {
         distanceToTurnMeters: Double,
         nextManeuver: ManeuverType?
     ): Float {
+        // Waze-style close street chase zoom: ~2.55f (MapLibre ~16.90) in city, widening to 1.75f (~16.36) on highways
         val speedRatio = ((speedKmh - 25f) / 55f).coerceIn(0f, 1f)
-        val speedZoom = 1.38f - speedRatio * (1.38f - 0.80f)
+        val speedZoom = 2.55f - speedRatio * (2.55f - 1.75f)
 
         val isSignificantTurn = nextManeuver != null &&
             nextManeuver != ManeuverType.STRAIGHT &&
@@ -153,8 +154,63 @@ object GeoMath {
         }
 
         val turnFactor = ((160.0 - distanceToTurnMeters) / 115.0).toFloat().coerceIn(0f, 1f)
-        val turnZoom = 1.62f
+        val turnZoom = 3.25f
         return speedZoom + (turnZoom - speedZoom) * turnFactor
+    }
+
+    /**
+     * Computes a smooth forward-looking bearing along a route polyline (~24–28 m ahead),
+     * keeping the upcoming road pointing straight up ahead without micro-segment vertex jitter.
+     */
+    fun computePolylineLookaheadBearing(
+        polyline: List<LatLon>,
+        segmentIndex: Int = 0,
+        distanceIntoSegmentM: Double = 0.0,
+        lookaheadMeters: Double = 26.0
+    ): Float? {
+        if (polyline.size < 2) return null
+        val safeSeg = segmentIndex.coerceIn(0, polyline.lastIndex - 1)
+        val segStart = polyline[safeSeg]
+        val segEnd = polyline[safeSeg + 1]
+        val segLen = haversineMeters(segStart, segEnd).coerceAtLeast(0.5)
+        val frac = (distanceIntoSegmentM / segLen).coerceIn(0.0, 1.0)
+        val currentPos = LatLon(
+            lat = segStart.lat + (segEnd.lat - segStart.lat) * frac,
+            lon = segStart.lon + (segEnd.lon - segStart.lon) * frac
+        )
+
+        var remaining = lookaheadMeters.coerceAtLeast(4.0)
+        val remInCurrent = segLen * (1.0 - frac)
+        if (remInCurrent >= remaining) {
+            val targetFrac = ((distanceIntoSegmentM + remaining) / segLen).coerceIn(0.0, 1.0)
+            val lookPos = LatLon(
+                lat = segStart.lat + (segEnd.lat - segStart.lat) * targetFrac,
+                lon = segStart.lon + (segEnd.lon - segStart.lon) * targetFrac
+            )
+            return if (haversineMeters(currentPos, lookPos) > 0.5) bearingDegrees(currentPos, lookPos) else null
+        }
+
+        remaining -= remInCurrent
+        var idx = safeSeg + 1
+        while (idx < polyline.lastIndex) {
+            val a = polyline[idx]
+            val b = polyline[idx + 1]
+            val len = haversineMeters(a, b)
+            if (len >= remaining && len > 0.5) {
+                val t = (remaining / len).coerceIn(0.0, 1.0)
+                val lookPos = LatLon(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t)
+                return if (haversineMeters(currentPos, lookPos) > 0.5) bearingDegrees(currentPos, lookPos) else null
+            }
+            remaining -= len
+            idx++
+        }
+
+        val endPt = polyline.last()
+        return if (haversineMeters(currentPos, endPt) > 0.5) {
+            bearingDegrees(currentPos, endPt)
+        } else {
+            bearingDegrees(polyline[polyline.lastIndex - 1], endPt)
+        }
     }
 
     data class MapScaleInfo(

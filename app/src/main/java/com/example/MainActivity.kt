@@ -27,7 +27,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.ActiveOverlay
-import com.example.ui.MapCanvas3D
+import com.example.ui.MapLayerFilterSheetOverlay
+import com.example.ui.MapLibreVectorMap
 import com.example.ui.NavPhase
 import com.example.ui.NavViewModel
 import com.example.ui.NavigationHudOverlay
@@ -87,10 +88,11 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
 
     VeloWayTheme(nightMode = state.preferences.nightMode) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Core 3D Perspective Offline Vector Map Canvas
-            MapCanvas3D(
+            // Real OpenStreetMap 3D Vector Map via MapLibre Native (with Offline Fallback)
+            MapLibreVectorMap(
                 pack = state.activePack,
                 camera = state.camera,
+                nightMode = state.preferences.nightMode,
                 vehiclePosition = state.vehiclePosition,
                 vehicleBearingDeg = state.vehicleBearingDeg,
                 vehicleAvatar = state.preferences.vehicleAvatar,
@@ -100,15 +102,17 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 droppedPin = state.droppedPin,
                 waypoints = state.waypoints,
                 selectedPoiId = state.selectedPoiPreview?.id,
-                onPan = viewModel::onMapPan,
-                onZoom = viewModel::onMapZoom,
-                onRotate = viewModel::onMapRotate,
+                hiddenPoiCategories = state.preferences.hiddenPoiCategories,
+                hiddenHazardTypes = state.preferences.hiddenHazardTypes,
+                showStreetLabels = state.preferences.showStreetLabels,
+                show3DBuildings = state.preferences.show3DBuildings,
+                onDirectCameraGesture = viewModel::onDirectCameraGesture,
                 onPoiTapped = viewModel::selectPoi,
                 onHazardTapped = { hz -> viewModel.upvoteHazard(hz.id) },
                 onDroppedPinTapped = viewModel::openDroppedPinInfo,
                 onVehicleTapped = viewModel::openMyLocationInfo,
                 onMapLongPress = viewModel::onMapLongPress,
-                onInvalidLongPress = viewModel::onInvalidMapLongPress
+                onMapTapDismiss = viewModel::onMapTapDismiss
             )
 
             // Signature Waze-Style HUD Overlay
@@ -121,6 +125,19 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 onOpenHistory = { viewModel.openOverlay(ActiveOverlay.HISTORY) },
                 onOpenReportHazard = { viewModel.openOverlay(ActiveOverlay.REPORT_HAZARD) },
                 onOpenVehiclePicker = { viewModel.openOverlay(ActiveOverlay.VEHICLE_PICKER) },
+                onOpenMapLayers = { viewModel.openOverlay(ActiveOverlay.MAP_LAYERS) },
+                onGpsStatusClick = {
+                    if (!state.hasLocationPermission) {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    } else {
+                        viewModel.openMyLocationInfo()
+                    }
+                },
                 onToggle3D = viewModel::toggle3DMode,
                 onToggleNightMode = viewModel::toggleNightMode,
                 onToggleVoice = viewModel::toggleVoiceGuidance,
@@ -208,6 +225,7 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
             ) {
                 OfflineMapsManagerScreen(
                     regions = state.offlineRegions,
+                    cachedOsmRegionIds = state.cachedOsmRegionIds,
                     downloadingRegionId = state.downloadingRegionId,
                     downloadProgress = state.downloadProgress,
                     onDownloadRegion = viewModel::downloadOfflineRegion,
@@ -260,6 +278,7 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                     onSelectVoiceVerbosity = viewModel::setVoiceVerbosity,
                     onSelectVoiceRate = viewModel::setVoiceSpeechRate,
                     onTestVoice = viewModel::testVoiceGuidance,
+                    onOpenMapLayers = { viewModel.openOverlay(ActiveOverlay.MAP_LAYERS) },
                     onClose = viewModel::closeOverlay
                 )
             }
@@ -294,6 +313,34 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                     state = state,
                     onStepClick = viewModel::focusCameraOnStep,
                     onFocusLocation = viewModel::focusCameraOnLocation,
+                    onClose = viewModel::closeOverlay
+                )
+            }
+
+            // Map Layer Filter Bottom Sheet
+            AnimatedVisibility(
+                visible = state.activeOverlay == ActiveOverlay.MAP_LAYERS,
+                enter = fadeIn(tween(220)) + slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) { it },
+                exit = fadeOut(tween(180)) + slideOutVertically(
+                    animationSpec = tween(220)
+                ) { it }
+            ) {
+                MapLayerFilterSheetOverlay(
+                    preferences = state.preferences,
+                    activePack = state.activePack,
+                    hazards = state.hazards,
+                    onTogglePoiCategory = viewModel::togglePoiCategoryLayer,
+                    onSetAllPoiVisible = viewModel::setAllPoiLayersVisible,
+                    onToggleHazardType = viewModel::toggleHazardTypeLayer,
+                    onSetAllHazardsVisible = viewModel::setAllHazardLayersVisible,
+                    onToggleStreetLabels = viewModel::toggleStreetLabelsLayer,
+                    onToggle3DBuildings = viewModel::toggle3DBuildingsLayer,
+                    onResetLayers = viewModel::resetMapLayers,
                     onClose = viewModel::closeOverlay
                 )
             }

@@ -137,6 +137,7 @@ fun NavigationMenuOverlay(
     onSelectVoiceVerbosity: (VoiceVerbosity) -> Unit,
     onSelectVoiceRate: (Float) -> Unit,
     onTestVoice: () -> Unit,
+    onOpenMapLayers: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -312,7 +313,7 @@ fun NavigationMenuOverlay(
                             )
                             if (activeSection == MenuSection.MAIN) {
                                 Text(
-                                    text = "${state.activePack.name} • Peta 3D Offline",
+                                    text = "${state.activePack.name} • OSM 3D & Offline",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = NeonMint
                                 )
@@ -392,7 +393,8 @@ fun NavigationMenuOverlay(
                             onToggleAvoidHazards = onToggleAvoidHazards,
                             onSelectVoiceVerbosity = onSelectVoiceVerbosity,
                             onSelectVoiceRate = onSelectVoiceRate,
-                            onTestVoice = onTestVoice
+                            onTestVoice = onTestVoice,
+                            onOpenMapLayers = onOpenMapLayers
                         )
                         MenuSection.MAP_LEGEND -> LegendAndGesturesContent(
                             distanceUnit = state.preferences.distanceUnit

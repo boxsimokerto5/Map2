@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrightnessHigh
@@ -68,6 +69,7 @@ fun SettingsMenuContent(
     onSelectVoiceVerbosity: (VoiceVerbosity) -> Unit,
     onSelectVoiceRate: (Float) -> Unit,
     onTestVoice: () -> Unit,
+    onOpenMapLayers: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -320,6 +322,21 @@ fun SettingsMenuContent(
             onCheckedChange = { onToggleAvoidHazards() }
         )
 
+        val layerCount = preferences.activeLayerFilterCount
+        SettingsActionRowCard(
+            icon = Icons.Rounded.Layers,
+            iconTint = AmberAlert,
+            iconBg = AmberAlert.copy(alpha = 0.16f),
+            title = "Filter Lapisan Peta",
+            subtitle = if (layerCount == 0) {
+                "Semua kategori POI, laporan jalan, & bangunan 3D tampil"
+            } else {
+                "$layerCount lapisan disembunyikan • Ketuk untuk atur"
+            },
+            testTag = "settings_map_layers",
+            onClick = onOpenMapLayers
+        )
+
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -524,6 +541,66 @@ private fun SettingsToggleRowCard(
                     checkedThumbColor = Color(0xFF002412),
                     checkedTrackColor = NeonMint
                 )
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRowCard(
+    icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                color = iconBg,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
