@@ -38,92 +38,117 @@ internal fun registerVeloWayIcons(context: Context, style: Style) {
 }
 
 private fun createVehicleBitmap(context: Context, avatar: VehicleAvatar): Bitmap {
-    if (avatar == VehicleAvatar.BUS) {
-        val raw = BitmapFactory.decodeResource(context.resources, R.drawable.bus_marker_top)
-        if (raw != null) {
-            return Bitmap.createScaledBitmap(raw, 112, 112, true)
-        }
-    }
-
-    val size = 128
+    val size = 160
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val cx = size / 2f
-    val cy = size / 2f + 6f
+    val cy = size / 2f + 4f
 
-    // Forward direction cone (helps 3D rear-chase perception)
-    val conePath = Path().apply {
-        moveTo(cx, cy - 10f)
-        lineTo(cx - 28f, cy - 66f)
-        lineTo(cx + 28f, cy - 66f)
-        close()
-    }
-    val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // Ground shadow + Waze-style circular navigation puck under vehicle
+    val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(46, 0, 229, 138)
         style = Paint.Style.FILL
     }
-    canvas.drawPath(conePath, conePaint)
+    canvas.drawCircle(cx, cy + 4f, 62f, outerGlow)
 
-    // Halo & shadow
-    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(72, 0, 229, 138)
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(85, 10, 15, 28)
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(cx, cy, 46f, haloPaint)
+    canvas.drawOval(cx - 38f, cy - 28f, cx + 38f, cy + 44f, shadowPaint)
 
-    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(210, 255, 255, 255)
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
+    val ringFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(220, 255, 255, 255)
+        style = Paint.Style.FILL
     }
-    canvas.drawCircle(cx, cy, 38f, ringPaint)
+    canvas.drawCircle(cx, cy + 4f, 44f, ringFill)
+
+    val ringStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#00C978")
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f
+    }
+    canvas.drawCircle(cx, cy + 4f, 44f, ringStroke)
+
+    if (avatar == VehicleAvatar.BUS) {
+        val raw = BitmapFactory.decodeResource(context.resources, R.drawable.bus_marker_top)
+        if (raw != null) {
+            val scaled = Bitmap.createScaledBitmap(raw, 72, 92, true)
+            canvas.drawBitmap(scaled, cx - 36f, cy - 42f, null)
+            return bmp
+        }
+    }
 
     when (avatar) {
         VehicleAvatar.CAR, VehicleAvatar.BUS -> {
+            // 3D-shaded car seen from slightly above & behind
+            val carShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 0, 0, 0) }
+            canvas.drawRoundRect(RectF(cx - 24f, cy - 34f, cx + 24f, cy + 42f), 16f, 16f, carShadow)
+
             val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#00D98A") }
+            val bodyRect = RectF(cx - 22f, cy - 38f, cx + 22f, cy + 36f)
+            canvas.drawRoundRect(bodyRect, 15f, 15f, bodyPaint)
+
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            }
+            canvas.drawRoundRect(bodyRect, 15f, 15f, borderPaint)
+
+            // Hood & roof highlight
+            val roofPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#5EF5B8") }
+            canvas.drawRoundRect(RectF(cx - 15f, cy - 12f, cx + 15f, cy + 16f), 9f, 9f, roofPaint)
+
+            // Front windshield + rear angled glass
+            val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") }
+            canvas.drawRoundRect(RectF(cx - 16f, cy - 26f, cx + 16f, cy - 11f), 6f, 6f, glassPaint)
+            canvas.drawRoundRect(RectF(cx - 14f, cy + 16f, cx + 14f, cy + 27f), 5f, 5f, glassPaint)
+
+            // Glowing red taillights at rear
+            val tailLightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF4D4D") }
+            canvas.drawRoundRect(RectF(cx - 18f, cy + 30f, cx - 8f, cy + 35f), 2.5f, 2.5f, tailLightPaint)
+            canvas.drawRoundRect(RectF(cx + 8f, cy + 30f, cx + 18f, cy + 35f), 2.5f, 2.5f, tailLightPaint)
+        }
+        VehicleAvatar.MOTOR -> {
+            val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0EA5E9") }
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
                 style = Paint.Style.STROKE
                 strokeWidth = 3f
             }
-            val body = RectF(cx - 16f, cy - 28f, cx + 16f, cy + 28f)
-            canvas.drawRoundRect(body, 10f, 10f, bodyPaint)
-            canvas.drawRoundRect(body, 10f, 10f, strokePaint)
-
-            val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") }
-            val windshield = RectF(cx - 11f, cy - 17f, cx + 11f, cy - 3f)
-            canvas.drawRoundRect(windshield, 4f, 4f, glassPaint)
-            val rearGlass = RectF(cx - 10f, cy + 7f, cx + 10f, cy + 19f)
-            canvas.drawRoundRect(rearGlass, 4f, 4f, glassPaint)
-        }
-        VehicleAvatar.MOTOR -> {
-            val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8") }
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                style = Paint.Style.STROKE
-                strokeWidth = 2.5f
+            // Handlebars
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#1E293B")
+                strokeWidth = 6f
+                strokeCap = Paint.Cap.ROUND
             }
-            val body = RectF(cx - 9f, cy - 26f, cx + 9f, cy + 26f)
-            canvas.drawRoundRect(body, 8f, 8f, framePaint)
-            canvas.drawRoundRect(body, 8f, 8f, strokePaint)
+            canvas.drawLine(cx - 22f, cy - 18f, cx + 22f, cy - 18f, barPaint)
+
+            val body = RectF(cx - 12f, cy - 36f, cx + 12f, cy + 36f)
+            canvas.drawRoundRect(body, 11f, 11f, framePaint)
+            canvas.drawRoundRect(body, 11f, 11f, strokePaint)
 
             val helmetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") }
-            canvas.drawCircle(cx, cy - 2f, 8f, helmetPaint)
-            canvas.drawCircle(cx, cy - 2f, 8f, strokePaint)
+            canvas.drawCircle(cx, cy + 2f, 13f, helmetPaint)
+            canvas.drawCircle(cx, cy + 2f, 13f, strokePaint)
+
+            val visorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8") }
+            canvas.drawArc(RectF(cx - 10f, cy - 8f, cx + 10f, cy + 8f), 205f, 130f, false, visorPaint)
         }
         VehicleAvatar.ARROW -> {
             val path = Path().apply {
-                moveTo(cx, cy - 32f)
-                lineTo(cx + 24f, cy + 22f)
-                lineTo(cx, cy + 11f)
-                lineTo(cx - 24f, cy + 22f)
+                moveTo(cx, cy - 38f)
+                lineTo(cx + 30f, cy + 28f)
+                lineTo(cx, cy + 14f)
+                lineTo(cx - 30f, cy + 28f)
                 close()
             }
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF7A2F") }
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
                 style = Paint.Style.STROKE
-                strokeWidth = 4f
+                strokeWidth = 4.5f
                 strokeJoin = Paint.Join.ROUND
             }
             canvas.drawPath(path, fillPaint)

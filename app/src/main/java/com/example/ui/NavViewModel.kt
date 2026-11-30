@@ -326,6 +326,20 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 _uiState.update { current ->
+                    val chaseBearing = if (current.isManualBearing) {
+                        current.camera.bearingDeg
+                    } else if (current.preferences.is3DMode) {
+                        GeoMath.lerpAngle(current.camera.bearingDeg, resolvedBearing, 0.14f)
+                    } else {
+                        0f
+                    }
+                    val chaseTarget = computeForwardChaseTarget(
+                        vehiclePos = gpsLatLon,
+                        bearingDeg = chaseBearing,
+                        zoom = current.camera.zoom,
+                        is3D = current.preferences.is3DMode,
+                        isNavigating = current.navPhase == NavPhase.NAVIGATING
+                    )
                     current.copy(
                         activePack = resolvedPack,
                         vehiclePosition = gpsLatLon,
@@ -335,17 +349,11 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         hasRealGpsFix = true,
                         currentRoadName = roadName,
                         speedLimitKmh = speedLimit,
-                        camera = if (current.isFollowingVehicle) {
+                        camera = if (current.isFollowingVehicle && !current.isRouteOverview) {
                             current.camera.copy(
-                                centerLat = gpsLatLon.lat,
-                                centerLon = gpsLatLon.lon,
-                                bearingDeg = if (current.isManualBearing) {
-                                    current.camera.bearingDeg
-                                } else if (current.preferences.is3DMode) {
-                                    resolvedBearing
-                                } else {
-                                    0f
-                                }
+                                centerLat = chaseTarget.lat,
+                                centerLon = chaseTarget.lon,
+                                bearingDeg = chaseBearing
                             )
                         } else current.camera
                     )
@@ -363,13 +371,24 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         compassJob = viewModelScope.launch {
             locationTracker.observeCompassHeading().collectLatest { azimuth ->
                 val state = _uiState.value
-                if (!state.isSimulatingDrive && state.speedKmh <= 4) {
+                if (!state.isSimulatingDrive && state.speedKmh <= 4 && state.navPhase != NavPhase.NAVIGATING) {
                     _uiState.update { current ->
-                        val smoothed = GeoMath.lerpAngle(current.vehicleBearingDeg, azimuth, 0.22f)
+                        val smoothed = GeoMath.lerpAngle(current.vehicleBearingDeg, azimuth, 0.14f)
+                        val chaseTarget = computeForwardChaseTarget(
+                            vehiclePos = current.vehiclePosition,
+                            bearingDeg = smoothed,
+                            zoom = current.camera.zoom,
+                            is3D = current.preferences.is3DMode,
+                            isNavigating = false
+                        )
                         current.copy(
                             vehicleBearingDeg = smoothed,
                             camera = if (current.isFollowingVehicle && current.preferences.is3DMode && !current.isManualBearing) {
-                                current.camera.copy(bearingDeg = smoothed)
+                                current.camera.copy(
+                                    centerLat = chaseTarget.lat,
+                                    centerLon = chaseTarget.lon,
+                                    bearingDeg = smoothed
+                                )
                             } else current.camera
                         )
                     }
@@ -412,7 +431,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             polyline = route.polyline,
             segmentIndex = closestIdx,
             distanceIntoSegmentM = 0.0,
-            lookaheadMeters = 26.0
+            lookaheadMeters = 45.0
         )
 
         _uiState.update { current ->
@@ -426,7 +445,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 current.isAutoZoomEnabled &&
                 !current.isManualZoomOverride
             val nextZoom = if (shouldAutoZoom) {
-                (current.camera.zoom + (targetZoom - current.camera.zoom) * 0.32f).coerceIn(0.20f, 4.2f)
+                (current.camera.zoom + (targetZoom - current.camera.zoom) * 0.22f).coerceIn(0.20f, 4.2f)
             } else {
                 current.camera.zoom
             }
@@ -434,9 +453,16 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 !shouldChase || current.isManualBearing -> current.camera.bearingDeg
                 !current.preferences.is3DMode -> 0f
                 current.speedKmh <= 6 && lookaheadRoadBearing != null ->
-                    GeoMath.lerpAngle(current.vehicleBearingDeg, lookaheadRoadBearing, 0.35f)
-                else -> current.vehicleBearingDeg
+                    GeoMath.lerpAngle(current.camera.bearingDeg, lookaheadRoadBearing, 0.14f)
+                else -> GeoMath.lerpAngle(current.camera.bearingDeg, current.vehicleBearingDeg, 0.14f)
             }
+            val chaseTarget = computeForwardChaseTarget(
+                vehiclePos = pos,
+                bearingDeg = chaseBearing,
+                zoom = nextZoom,
+                is3D = current.preferences.is3DMode,
+                isNavigating = true
+            )
             current.copy(
                 activeStepIndex = closestIdx,
                 distanceToNextTurnMeters = distToTurn,
@@ -446,8 +472,10 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 vehicleBearingDeg = if (current.speedKmh <= 6 && lookaheadRoadBearing != null) chaseBearing else current.vehicleBearingDeg,
                 camera = if (shouldChase) {
                     current.camera.copy(
+                        centerLat = chaseTarget.lat,
+                        centerLon = chaseTarget.lon,
                         bearingDeg = chaseBearing,
-                        pitchDeg = if (current.preferences.is3DMode) 60f else 0f,
+                        pitchDeg = if (current.preferences.is3DMode) 58f else 0f,
                         anchorYFraction = if (current.preferences.is3DMode) 0.72f else 0.50f,
                         zoom = nextZoom
                     )
@@ -695,7 +723,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         } else state.vehicleBearingDeg
         val targetBearing = if (state.preferences.is3DMode) targetHeading else 0f
         val targetPitch = if (state.preferences.is3DMode) {
-            if (state.navPhase == NavPhase.NAVIGATING) 60f else 56f
+            if (state.navPhase == NavPhase.NAVIGATING) 58f else 54f
         } else 0f
         val targetAnchor = if (state.preferences.is3DMode) {
             if (state.navPhase == NavPhase.NAVIGATING) 0.72f else 0.68f
@@ -707,10 +735,17 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 nextManeuver = state.nextStep?.maneuver
             )
         } else if (state.navPhase == NavPhase.NAVIGATING) {
-            2.45f
+            1.55f
         } else {
             1.05f
         }
+        val chaseTarget = computeForwardChaseTarget(
+            vehiclePos = state.vehiclePosition,
+            bearingDeg = targetBearing,
+            zoom = targetZoom,
+            is3D = state.preferences.is3DMode,
+            isNavigating = state.navPhase == NavPhase.NAVIGATING
+        )
 
         _uiState.update { current ->
             current.copy(
@@ -720,8 +755,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 isManualZoomOverride = false,
                 vehicleBearingDeg = targetHeading,
                 camera = current.camera.copy(
-                    centerLat = current.vehiclePosition.lat,
-                    centerLon = current.vehiclePosition.lon,
+                    centerLat = chaseTarget.lat,
+                    centerLon = chaseTarget.lon,
                     pitchDeg = targetPitch,
                     anchorYFraction = targetAnchor,
                     zoom = targetZoom
@@ -1727,7 +1762,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             polyline = primary.polyline,
             segmentIndex = 0,
             distanceIntoSegmentM = 0.0,
-            lookaheadMeters = 26.0
+            lookaheadMeters = 42.0
         ) ?: state.vehicleBearingDeg
 
         val firstTurnStep = primary.steps.drop(1).firstOrNull {
@@ -1746,6 +1781,17 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
 
         _uiState.update {
             val use3DChase = autoStart || it.preferences.is3DMode
+            val chaseTarget = if (autoStart) {
+                computeForwardChaseTarget(
+                    vehiclePos = it.vehiclePosition,
+                    bearingDeg = initialBearing,
+                    zoom = startChaseZoom,
+                    is3D = true,
+                    isNavigating = true
+                )
+            } else {
+                LatLon((it.vehiclePosition.lat + destination.lat) / 2.0, (it.vehiclePosition.lon + destination.lon) / 2.0)
+            }
             it.copy(
                 preferences = if (autoStart) it.preferences.copy(is3DMode = true) else it.preferences,
                 routeOptions = routes,
@@ -1765,11 +1811,11 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 isRouteOverview = false,
                 isManualZoomOverride = false,
                 camera = it.camera.copy(
-                    centerLat = if (autoStart) it.vehiclePosition.lat else (it.vehiclePosition.lat + destination.lat) / 2.0,
-                    centerLon = if (autoStart) it.vehiclePosition.lon else (it.vehiclePosition.lon + destination.lon) / 2.0,
+                    centerLat = chaseTarget.lat,
+                    centerLon = chaseTarget.lon,
                     bearingDeg = if (autoStart) initialBearing else 0f,
                     zoom = if (autoStart) startChaseZoom else 0.72f,
-                    pitchDeg = if (autoStart) 60f else if (use3DChase) 36f else 0f,
+                    pitchDeg = if (autoStart) 58f else if (use3DChase) 36f else 0f,
                     anchorYFraction = if (autoStart) 0.72f else 0.50f
                 )
             )
@@ -1812,7 +1858,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             polyline = route.polyline,
             segmentIndex = 0,
             distanceIntoSegmentM = 0.0,
-            lookaheadMeters = 26.0
+            lookaheadMeters = 42.0
         ) ?: if (route.polyline.size >= 2) {
             GeoMath.bearingDegrees(route.polyline[0], route.polyline[1])
         } else state.vehicleBearingDeg
@@ -1825,6 +1871,13 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             speedKmh = 42,
             distanceToTurnMeters = firstTurnDist,
             nextManeuver = firstTurn?.maneuver
+        )
+        val chaseTarget = computeForwardChaseTarget(
+            vehiclePos = startPos,
+            bearingDeg = startBearing,
+            zoom = chaseZoom,
+            is3D = true,
+            isNavigating = true
         )
 
         if (!state.preferences.is3DMode) {
@@ -1846,10 +1899,10 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 vehiclePosition = startPos,
                 vehicleBearingDeg = startBearing,
                 camera = it.camera.copy(
-                    centerLat = startPos.lat,
-                    centerLon = startPos.lon,
+                    centerLat = chaseTarget.lat,
+                    centerLon = chaseTarget.lon,
                     bearingDeg = startBearing,
-                    pitchDeg = 60f,
+                    pitchDeg = 58f,
                     zoom = chaseZoom,
                     anchorYFraction = 0.72f
                 )
@@ -1883,8 +1936,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             var traveledDist = 0.0
             var currentSeg = 0
             var segProgressM = 0.0
-            val tickMs = 50L
-            val simSpeedMps = 14.5 // ~52 km/h crisp visual drive speed
+            val tickMs = 33L
+            val simSpeedMps = 14.5 // ~52 km/h silky-smooth 30 FPS visual drive speed
 
             while (traveledDist < totalDist && _uiState.value.isSimulatingDrive && _uiState.value.navPhase == NavPhase.NAVIGATING) {
                 val stepDist = simSpeedMps * (tickMs / 1000.0)
@@ -1904,12 +1957,18 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 val lat = a.lat + (b.lat - a.lat) * t
                 val lon = a.lon + (b.lon - a.lon) * t
                 val currentPos = LatLon(lat, lon)
-                val targetBearing = GeoMath.computePolylineLookaheadBearing(
+                val vehicleTargetBearing = GeoMath.computePolylineLookaheadBearing(
                     polyline = points,
                     segmentIndex = currentSeg,
                     distanceIntoSegmentM = segProgressM,
-                    lookaheadMeters = 24.0
+                    lookaheadMeters = 20.0
                 ) ?: GeoMath.bearingDegrees(a, b)
+                val cameraTargetBearing = GeoMath.computePolylineLookaheadBearing(
+                    polyline = points,
+                    segmentIndex = currentSeg,
+                    distanceIntoSegmentM = segProgressM,
+                    lookaheadMeters = 48.0
+                ) ?: vehicleTargetBearing
 
                 val step = route.steps.getOrNull(currentSeg)
                 val nextStep = route.steps.getOrNull(currentSeg + 1)
@@ -1919,7 +1978,14 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 val remSec = (remDist / (speedKmh / 3.6).coerceAtLeast(6.0)).roundToInt()
 
                 _uiState.update { current ->
-                    val smoothBearing = GeoMath.lerpAngle(current.vehicleBearingDeg, targetBearing, 0.28f)
+                    val smoothVehicleBearing = GeoMath.lerpAngle(current.vehicleBearingDeg, vehicleTargetBearing, 0.22f)
+                    val camBearingDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(current.camera.bearingDeg, cameraTargetBearing))
+                    val smoothCamBearing = when {
+                        current.isManualBearing -> current.camera.bearingDeg
+                        !current.preferences.is3DMode -> 0f
+                        camBearingDelta < 1.2f -> current.camera.bearingDeg
+                        else -> GeoMath.lerpAngle(current.camera.bearingDeg, cameraTargetBearing, 0.085f)
+                    }
                     val targetAutoZoom = GeoMath.computeNavigationAutoZoom(
                         speedKmh = speedKmh,
                         distanceToTurnMeters = distToTurn,
@@ -1929,10 +1995,22 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         !current.isRouteOverview &&
                         current.isAutoZoomEnabled &&
                         !current.isManualZoomOverride
+                    val nextZoom = if (shouldAutoZoom) {
+                        (current.camera.zoom + (targetAutoZoom - current.camera.zoom) * 0.09f).coerceIn(0.20f, 4.2f)
+                    } else {
+                        current.camera.zoom
+                    }
+                    val chaseTarget = computeForwardChaseTarget(
+                        vehiclePos = currentPos,
+                        bearingDeg = smoothCamBearing,
+                        zoom = nextZoom,
+                        is3D = current.preferences.is3DMode,
+                        isNavigating = true
+                    )
 
                     current.copy(
                         vehiclePosition = currentPos,
-                        vehicleBearingDeg = smoothBearing,
+                        vehicleBearingDeg = smoothVehicleBearing,
                         speedKmh = speedKmh,
                         currentRoadName = step?.roadName ?: current.currentRoadName,
                         speedLimitKmh = step?.speedLimitKmh ?: 50,
@@ -1943,22 +2021,12 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         routeProgress = (traveledDist / totalDist).toFloat().coerceIn(0f, 1f),
                         camera = if (current.isFollowingVehicle && !current.isRouteOverview) {
                             current.camera.copy(
-                                centerLat = lat,
-                                centerLon = lon,
-                                pitchDeg = if (current.preferences.is3DMode) 60f else 0f,
+                                centerLat = chaseTarget.lat,
+                                centerLon = chaseTarget.lon,
+                                pitchDeg = if (current.preferences.is3DMode) 58f else 0f,
                                 anchorYFraction = if (current.preferences.is3DMode) 0.72f else 0.50f,
-                                bearingDeg = if (current.isManualBearing) {
-                                    current.camera.bearingDeg
-                                } else if (current.preferences.is3DMode) {
-                                    smoothBearing
-                                } else {
-                                    0f
-                                },
-                                zoom = if (shouldAutoZoom) {
-                                    (current.camera.zoom + (targetAutoZoom - current.camera.zoom) * 0.14f).coerceIn(0.20f, 4.2f)
-                                } else {
-                                    current.camera.zoom
-                                }
+                                bearingDeg = smoothCamBearing,
+                                zoom = nextZoom
                             )
                         } else current.camera
                     )
@@ -2233,6 +2301,22 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return bestName to bestLimit
+    }
+
+    private fun computeForwardChaseTarget(
+        vehiclePos: LatLon,
+        bearingDeg: Float,
+        zoom: Float,
+        is3D: Boolean,
+        isNavigating: Boolean
+    ): LatLon {
+        if (!is3D) return vehiclePos
+        val forwardM = if (isNavigating) {
+            (98.0 / zoom.coerceIn(0.8f, 2.2f)).coerceIn(45.0, 110.0)
+        } else {
+            28.0
+        }
+        return GeoMath.offsetByBearing(vehiclePos, bearingDeg, forwardM)
     }
 
     private fun showToast(message: String) {

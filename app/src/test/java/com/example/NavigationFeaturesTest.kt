@@ -257,6 +257,6 @@ class NavigationFeaturesTest {
             distanceToTurnMeters = 250.0,
             nextManeuver = ManeuverType.STRAIGHT
         )
-        assertTrue("Expected MapLibre zoom >= 16.5 for Waze chase view", toMapLibreZoom(cityChaseZoom) >= 16.5)
+        assertTrue("Expected MapLibre zoom in 15.8..16.8 for 3D buildings + chase view", toMapLibreZoom(cityChaseZoom) in 15.8..16.8)
     }
 }

@@ -372,7 +372,7 @@ fun NavigationHudOverlay(
                 .align(Alignment.BottomEnd)
                 .padding(bottom = rightBottomPadding),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (!state.isFollowingVehicle && !state.isRouteOverview) {
                 Surface(
@@ -405,9 +405,9 @@ fun NavigationHudOverlay(
                 }
             }
 
-            // GPS / My Location Info Button
-            val showGpsInfoButton = state.navPhase == NavPhase.IDLE ||
-                (state.isFollowingVehicle && !state.isRouteOverview)
+            // GPS / My Location Info Button (shown in IDLE / ROUTE_PREVIEW; during NAVIGATING top status chip handles this)
+            val showGpsInfoButton = state.navPhase != NavPhase.NAVIGATING &&
+                (state.navPhase == NavPhase.IDLE || (state.isFollowingVehicle && !state.isRouteOverview))
             if (showGpsInfoButton) {
                 val isLocationCardActive = state.activeInfoCard is MapPointInfoCard.MyLocation
                 val gpsAccent = gpsStatusAccentColor(gpsStatus.quality)
@@ -594,24 +594,26 @@ fun NavigationHudOverlay(
                 }
             }
 
-            // History & Offline Log Button
-            Surface(
-                onClick = onOpenHistory,
-                color = palette.hudGlass,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, palette.hudBorder),
-                shadowElevation = 8.dp,
-                modifier = Modifier
-                    .size(50.dp)
-                    .testTag("open_history_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = "Riwayat perjalanan dan laporan",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
+            // History & Offline Log Button (shown outside active navigation to keep HUD uncluttered)
+            if (state.navPhase != NavPhase.NAVIGATING) {
+                Surface(
+                    onClick = onOpenHistory,
+                    color = palette.hudGlass,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, palette.hudBorder),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .testTag("open_history_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "Riwayat perjalanan dan laporan",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 

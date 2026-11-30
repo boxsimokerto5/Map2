@@ -137,14 +137,21 @@ object GeoMath {
         return hypot((px - projX).toDouble(), (py - projY).toDouble())
     }
 
+    fun offsetByBearing(origin: LatLon, bearingDeg: Float, distanceMeters: Double): LatLon {
+        val rad = Math.toRadians(bearingDeg.toDouble())
+        val east = sin(rad) * distanceMeters
+        val north = cos(rad) * distanceMeters
+        return offsetByMeters(origin.lat, origin.lon, east, north)
+    }
+
     fun computeNavigationAutoZoom(
         speedKmh: Int,
         distanceToTurnMeters: Double,
         nextManeuver: ManeuverType?
     ): Float {
-        // Waze-style close street chase zoom: ~2.55f (MapLibre ~16.90) in city, widening to 1.75f (~16.36) on highways
+        // Sweet spot for Waze-style 3D chase perspective: shows wide street ahead + 3D buildings on both sides
         val speedRatio = ((speedKmh - 25f) / 55f).coerceIn(0f, 1f)
-        val speedZoom = 2.55f - speedRatio * (2.55f - 1.75f)
+        val speedZoom = 1.55f - speedRatio * (1.55f - 1.15f)
 
         val isSignificantTurn = nextManeuver != null &&
             nextManeuver != ManeuverType.STRAIGHT &&
@@ -154,7 +161,7 @@ object GeoMath {
         }
 
         val turnFactor = ((160.0 - distanceToTurnMeters) / 115.0).toFloat().coerceIn(0f, 1f)
-        val turnZoom = 3.25f
+        val turnZoom = 1.95f
         return speedZoom + (turnZoom - speedZoom) * turnFactor
     }
 

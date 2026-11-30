@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -205,7 +206,7 @@ fun MapLibreVectorMap(
         }
     }
 
-    // Sync GeoJSON data & layer visibility whenever data or filters change
+    // Sync GeoJSON data & layer visibility whenever map data or filters change
     LaunchedEffect(
         mapRef,
         styleLoadedVersion,
@@ -218,9 +219,6 @@ fun MapLibreVectorMap(
         droppedPin,
         waypoints,
         selectedPoiId,
-        vehiclePosition,
-        vehicleBearingDeg,
-        vehicleAvatar,
         hiddenPoiCategories,
         showStreetLabels,
         show3DBuildings
@@ -253,66 +251,79 @@ fun MapLibreVectorMap(
         )
     }
 
-    // Sync camera from ViewModel -> MapLibre (without fighting user gestures or canceling swoop-in animations)
-    LaunchedEffect(mapRef, viewHeightPx, camera, styleLoadedVersion) {
+    // Persistent, non-canceling flow syncing camera + vehicle together to eliminate wobble/jitter
+    LaunchedEffect(mapRef) {
         val map = mapRef ?: return@LaunchedEffect
-        if (isUserDragging || isFlyInAnimating) return@LaunchedEffect
+        snapshotFlow {
+            Triple(
+                camera,
+                Triple(vehiclePosition, vehicleBearingDeg, vehicleAvatar),
+                styleLoadedVersion
+            )
+        }.collect { (cam, vehicleState, _) ->
+            val style = map.style
+            if (style != null && style.isFullyLoaded) {
+                val (vPos, vBearing, vAvatar) = vehicleState
+                val vehicleFeature = Feature.fromGeometry(Point.fromLngLat(vPos.lon, vPos.lat)).apply {
+                    addStringProperty("icon", MapLibreIconIds.vehicle(vAvatar))
+                    addNumberProperty("bearing", GeoMath.normalizeAngle(vBearing))
+                }
+                style.getSourceAs<GeoJsonSource>(SRC_VEHICLE)
+                    ?.setGeoJson(FeatureCollection.fromFeature(vehicleFeature))
+            }
 
-        val viewHeight = viewHeightPx.takeIf { it > 0 } ?: mapView.height
-        val topPad = if (viewHeight > 0 && camera.anchorYFraction > 0.52f) {
-            ((camera.anchorYFraction - 0.50f) * 2f * viewHeight).toInt().coerceIn(0, (viewHeight * 0.48f).toInt())
-        } else 0
-        val topPadChanged = topPad != lastAppliedTopPad
-        if (topPadChanged) {
-            lastAppliedTopPad = topPad
-            @Suppress("DEPRECATION")
-            map.setPadding(0, topPad, 0, 0)
-        }
+            if (isUserDragging || isFlyInAnimating) return@collect
 
-        val current = map.cameraPosition
-        val targetZoom = toMapLibreZoom(camera.zoom)
-        val targetBearing = GeoMath.normalizeAngle(camera.bearingDeg).toDouble()
-        val targetTilt = camera.pitchDeg.coerceIn(0f, 60f).toDouble()
-        val curLat = current.target?.latitude ?: 0.0
-        val curLon = current.target?.longitude ?: 0.0
-        val distM = GeoMath.haversineMeters(LatLon(curLat, curLon), LatLon(camera.centerLat, camera.centerLon))
+            if (lastAppliedTopPad != 0) {
+                lastAppliedTopPad = 0
+                @Suppress("DEPRECATION")
+                map.setPadding(0, 0, 0, 0)
+            }
 
-        val needsUpdate = topPadChanged ||
-            distM > 1.0 ||
-            abs(current.zoom - targetZoom) > 0.012 ||
-            abs(GeoMath.shortestAngleDelta(current.bearing.toFloat(), targetBearing.toFloat())) > 0.5f ||
-            abs(current.tilt - targetTilt) > 0.5
+            val current = map.cameraPosition
+            val targetZoom = toMapLibreZoom(cam.zoom)
+            val targetBearing = GeoMath.normalizeAngle(cam.bearingDeg).toDouble()
+            val targetTilt = cam.pitchDeg.coerceIn(0f, 60f).toDouble()
+            val curLat = current.target?.latitude ?: 0.0
+            val curLon = current.target?.longitude ?: 0.0
+            val distM = GeoMath.haversineMeters(LatLon(curLat, curLon), LatLon(cam.centerLat, cam.centerLon))
 
-        if (needsUpdate) {
-            val nextCam = CameraPosition.Builder()
-                .target(LatLng(camera.centerLat, camera.centerLon))
-                .zoom(targetZoom)
-                .bearing(targetBearing)
-                .tilt(targetTilt)
-                .build()
-            val shouldAnimateSwoop = distM > 150.0 ||
-                abs(current.tilt - targetTilt) > 6.0 ||
-                abs(current.zoom - targetZoom) > 0.45
-            isProgrammaticMove = true
-            if (shouldAnimateSwoop) {
-                isFlyInAnimating = true
-                map.animateCamera(
-                    CameraUpdateFactory.newCameraPosition(nextCam),
-                    420,
-                    object : MapLibreMap.CancelableCallback {
-                        override fun onCancel() {
-                            isFlyInAnimating = false
-                            isProgrammaticMove = false
+            val needsUpdate = distM > 0.6 ||
+                abs(current.zoom - targetZoom) > 0.008 ||
+                abs(GeoMath.shortestAngleDelta(current.bearing.toFloat(), targetBearing.toFloat())) > 0.35f ||
+                abs(current.tilt - targetTilt) > 0.35
+
+            if (needsUpdate) {
+                val nextCam = CameraPosition.Builder()
+                    .target(LatLng(cam.centerLat, cam.centerLon))
+                    .zoom(targetZoom)
+                    .bearing(targetBearing)
+                    .tilt(targetTilt)
+                    .build()
+                val shouldAnimateSwoop = distM > 160.0 ||
+                    abs(current.tilt - targetTilt) > 8.0 ||
+                    abs(current.zoom - targetZoom) > 0.45
+                isProgrammaticMove = true
+                if (shouldAnimateSwoop) {
+                    isFlyInAnimating = true
+                    map.animateCamera(
+                        CameraUpdateFactory.newCameraPosition(nextCam),
+                        420,
+                        object : MapLibreMap.CancelableCallback {
+                            override fun onCancel() {
+                                isFlyInAnimating = false
+                                isProgrammaticMove = false
+                            }
+                            override fun onFinish() {
+                                isFlyInAnimating = false
+                                isProgrammaticMove = false
+                            }
                         }
-                        override fun onFinish() {
-                            isFlyInAnimating = false
-                            isProgrammaticMove = false
-                        }
-                    }
-                )
-            } else {
-                map.moveCamera(CameraUpdateFactory.newCameraPosition(nextCam))
-                isProgrammaticMove = false
+                    )
+                } else {
+                    map.moveCamera(CameraUpdateFactory.newCameraPosition(nextCam))
+                    isProgrammaticMove = false
+                }
             }
         }
     }
@@ -533,16 +544,16 @@ private fun setupVeloWayStyle(
         if (!hasExtrusion) {
             val buildingExtrusion = FillExtrusionLayer(LYR_OSM_3D_BUILDINGS, "openmaptiles").apply {
                 sourceLayer = "building"
-                minZoom = 14.0f
+                minZoom = 13.5f
                 setProperties(
-                    PropertyFactory.fillExtrusionColor(if (nightMode) "#1E293B" else "#CBD5E1"),
+                    PropertyFactory.fillExtrusionColor(if (nightMode) "#243247" else "#CBD5E1"),
                     PropertyFactory.fillExtrusionHeight(
-                        Expression.coalesce(Expression.get("render_height"), Expression.literal(14))
+                        Expression.coalesce(Expression.get("render_height"), Expression.literal(16))
                     ),
                     PropertyFactory.fillExtrusionBase(
                         Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0))
                     ),
-                    PropertyFactory.fillExtrusionOpacity(0.75f)
+                    PropertyFactory.fillExtrusionOpacity(0.84f)
                 )
             }
             val firstSymbolLayer = style.layers.firstOrNull { it is SymbolLayer }?.id
@@ -689,14 +700,14 @@ private fun setupVeloWayStyle(
                     Expression.interpolate(
                         Expression.linear(),
                         Expression.zoom(),
-                        Expression.stop(14.0, 0.85f),
-                        Expression.stop(16.5, 1.05f),
-                        Expression.stop(18.0, 1.18f)
+                        Expression.stop(13.5, 0.72f),
+                        Expression.stop(16.0, 0.86f),
+                        Expression.stop(18.0, 0.96f)
                     )
                 ),
                 PropertyFactory.iconRotate(Expression.get("bearing")),
                 PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )
