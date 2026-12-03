@@ -5,7 +5,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.DistanceUnit
 import com.example.data.local.HazardReportEntity
-import com.example.data.local.OfflineRegionEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TripHistoryEntity
 import com.example.data.local.UserPreferences
@@ -56,7 +55,6 @@ enum class ActiveOverlay {
     MENU,
     SEARCH,
     REPORT_HAZARD,
-    OFFLINE_MAPS,
     HISTORY,
     VEHICLE_PICKER,
     ROUTE_STEPS,
@@ -132,11 +130,7 @@ data class NavUiState(
     val isOnlineSearchAvailable: Boolean = true,
     val savedPlaces: List<SavedPlaceEntity> = emptyList(),
     val hazards: List<HazardReportEntity> = emptyList(),
-    val offlineRegions: List<OfflineRegionEntity> = emptyList(),
-    val cachedOsmRegionIds: Set<String> = emptySet(),
     val tripHistory: List<TripHistoryEntity> = emptyList(),
-    val downloadingRegionId: String? = null,
-    val downloadProgress: Float = 0f,
     val toastMessage: String? = null
 ) {
     val selectedRoute: ComputedRoute?
@@ -182,16 +176,25 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     init {
         seedInitialOfflineData()
         observePersistence()
-        refreshCachedOsmRegions()
+        prewarmActiveRegionOsmCache()
         if (locationTracker.hasLocationPermission()) {
             startLocationAndCompassUpdates()
         }
     }
 
-    private fun refreshCachedOsmRegions() {
+    private fun prewarmActiveRegionOsmCache() {
         viewModelScope.launch {
+            val activeId = _uiState.value.activePack.regionId
+            val region = OfflineCityPackCatalog.initialOfflineRegions().firstOrNull { it.regionId == activeId }
+                ?: return@launch
             val cached = mapLibreOfflineManager.getCompletedOsmRegionIds()
-            _uiState.update { it.copy(cachedOsmRegionIds = cached) }
+            if (activeId !in cached) {
+                mapLibreOfflineManager.downloadCityOsmTiles(
+                    region = region,
+                    nightMode = _uiState.value.preferences.nightMode,
+                    onProgress = {}
+                )
+            }
         }
     }
 
@@ -268,12 +271,6 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             db.hazardReportDao().observeAll().collectLatest { list ->
                 _uiState.update { it.copy(hazards = list) }
-            }
-        }
-
-        viewModelScope.launch {
-            db.offlineRegionDao().observeAll().collectLatest { list ->
-                _uiState.update { it.copy(offlineRegions = list) }
             }
         }
 
@@ -2237,72 +2234,6 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             db.tripHistoryDao().clearAll()
         }
         showToast("Riwayat perjalanan dibersihkan")
-    }
-
-    fun downloadOfflineRegion(regionId: String) {
-        if (_uiState.value.downloadingRegionId != null) return
-        val region = _uiState.value.offlineRegions.firstOrNull { it.regionId == regionId } ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(downloadingRegionId = regionId, downloadProgress = 0.04f) }
-            val result = mapLibreOfflineManager.downloadCityOsmTiles(
-                region = region,
-                nightMode = _uiState.value.preferences.nightMode,
-                onProgress = { pct ->
-                    _uiState.update { it.copy(downloadProgress = pct) }
-                }
-            )
-            if (result.isSuccess) {
-                db.offlineRegionDao().setDownloaded(regionId, true, System.currentTimeMillis())
-                _uiState.update {
-                    it.copy(
-                        downloadingRegionId = null,
-                        downloadProgress = 0f,
-                        cachedOsmRegionIds = it.cachedOsmRegionIds + regionId
-                    )
-                }
-                showToast("Tile OpenStreetMap ${region.name} siap offline")
-            } else {
-                _uiState.update { it.copy(downloadingRegionId = null, downloadProgress = 0f) }
-                showToast("Gagal unduh tile OSM — pastikan internet aktif")
-            }
-        }
-    }
-
-    fun activateOfflineRegion(regionId: String) {
-        activeRouteRequestId++
-        routeCalcJob?.cancel()
-        lastRerouteAttemptMs = 0L
-        simJob?.cancel()
-        viewModelScope.launch {
-            db.offlineRegionDao().setActiveRegion(regionId)
-            prefsRepo.setActiveRegionId(regionId)
-            val pack = OfflineCityPackCatalog.getPack(regionId)
-            val startNode = pack.nodeMap[pack.defaultStartNodeId]
-            val startPos = startNode?.let { LatLon(it.lat, it.lon) } ?: pack.center
-            _uiState.update {
-                it.copy(
-                    activePack = pack,
-                    vehiclePosition = startPos,
-                    navPhase = NavPhase.IDLE,
-                    isSimulatingDrive = false,
-                    routeOptions = emptyList(),
-                    waypoints = emptyList(),
-                    isPickingWaypoint = false,
-                    selectedPoiPreview = null,
-                    droppedPin = null,
-                    activeInfoCard = null,
-                    isFollowingVehicle = true,
-                    activeOverlay = ActiveOverlay.NONE,
-                    camera = it.camera.copy(
-                        centerLat = startPos.lat,
-                        centerLon = startPos.lon,
-                        zoom = 1.05f,
-                        bearingDeg = 0f
-                    )
-                )
-            }
-            showToast("Peta aktif: ${pack.name}")
-        }
     }
 
     private fun checkHazardProximity(pos: LatLon) {

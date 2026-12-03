@@ -41,15 +41,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.EditLocationAlt
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.LocalPolice
-import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.ReportProblem
@@ -63,6 +62,8 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,9 +97,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.HazardReportEntity
-import com.example.data.local.OfflineRegionEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TripHistoryEntity
 import com.example.map.GeoMath
@@ -192,11 +193,11 @@ fun SearchDestinationOverlay(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .widthIn(max = 640.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 IconButton(
                     onClick = onClose,
@@ -212,7 +213,13 @@ fun SearchDestinationOverlay(
                 OutlinedTextField(
                     value = state.searchQuery,
                     onValueChange = onQueryChange,
-                    placeholder = { Text("Cari Jl. Kenjeran No. 85 Surabaya, SPBU...") },
+                    placeholder = {
+                        Text(
+                            text = "Cari Jl. Kenjeran No. 85, SPBU...",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (state.searchQuery.isNotEmpty()) {
@@ -224,14 +231,14 @@ fun SearchDestinationOverlay(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
                     singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("search_text_field")
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
             // Hybrid Status Strip (Online Geocoding + Offline Index)
             Row(
@@ -239,11 +246,11 @@ fun SearchDestinationOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(7.dp)
                         .background(
                             if (state.isOnlineSearchAvailable) NeonMint else MaterialTheme.colorScheme.primary,
                             CircleShape
@@ -251,11 +258,11 @@ fun SearchDestinationOverlay(
                 )
                 Text(
                     text = when {
-                        state.isSearchingOnline -> "Mencari nama jalan & nomor rumah online..."
-                        state.isOnlineSearchAvailable -> "Mode Hybrid: Cari jalan & nomor seluruh Indonesia (Online) + Peta Offline"
-                        else -> "Mode Offline: Mencari dari indeks jalan & POI tersimpan"
+                        state.isSearchingOnline -> "Mencari jalan & nomor alamat online..."
+                        state.isOnlineSearchAvailable -> "Mode Hybrid: Pencarian Online + Peta Offline"
+                        else -> "Mode Offline: Indeks jalan & POI tersimpan"
                     },
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -263,7 +270,7 @@ fun SearchDestinationOverlay(
             }
 
             if (state.isSearchingOnline) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -273,7 +280,7 @@ fun SearchDestinationOverlay(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             // Active Shortcut Picker Banner OR Rumah/Kantor Quick Header Cards
             val pickingTag = state.pickingShortcutTag
@@ -372,7 +379,7 @@ fun SearchDestinationOverlay(
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ShortcutAddressHeaderCard(
                         icon = Icons.Rounded.Home,
@@ -403,25 +410,32 @@ fun SearchDestinationOverlay(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 categories.forEach { (key, label) ->
                     FilterChip(
                         selected = state.selectedSearchCategory == key,
                         onClick = { onCategorySelect(key) },
-                        label = { Text(label) }
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     )
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
 
             if (filteredPlaces.isEmpty() && hybridResults.isEmpty() && !state.isSearchingOnline) {
                 Box(
@@ -449,14 +463,15 @@ fun SearchDestinationOverlay(
                 }
             } else {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(vertical = 6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp)
                 ) {
                     if (hybridResults.isNotEmpty()) {
                         item(key = "header_hybrid") {
                             Text(
-                                text = "Hasil Nama Jalan & Nomor Alamat",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "Hasil Nama Jalan & Alamat",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
@@ -474,115 +489,170 @@ fun SearchDestinationOverlay(
                             val isSaved = existingSaved != null
                             val isHome = existingSaved?.shortcutTag == "RUMAH"
                             val isWork = existingSaved?.shortcutTag == "KANTOR"
+                            val unit = state.preferences.distanceUnit
+                            val actionLine = when {
+                                state.pickingShortcutTag != null -> {
+                                    val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
+                                    "${formatDistanceMeters(distM, unit)} • Jadikan alamat $tagLabel"
+                                }
+                                state.isPickingWaypoint -> "${formatDistanceMeters(distM, unit)} • Tambah singgah"
+                                isOnline -> "${formatDistanceMeters(distM, unit)} • Rute OpenStreetMap"
+                                else -> "${formatDistanceMeters(distM, unit)} • Rute peta lokal"
+                            }
+
+                            var menuExpanded by remember(hit.id) { mutableStateOf(false) }
 
                             Surface(
                                 onClick = { onSelectHybridResult(hit) },
                                 color = MaterialTheme.colorScheme.surface,
-                                shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("hybrid_result_${hit.id}")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                Row(
+                                    modifier = Modifier.padding(
+                                        start = 10.dp,
+                                        end = if (state.pickingShortcutTag == null && !state.isPickingWaypoint) 2.dp else 10.dp,
+                                        top = 8.dp,
+                                        bottom = 8.dp
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .background(badgeColor.copy(alpha = 0.14f), CircleShape),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .background(badgeColor.copy(alpha = 0.16f), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Place,
-                                                contentDescription = hit.title,
-                                                tint = badgeColor
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Place,
+                                            contentDescription = hit.title,
+                                            tint = badgeColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
 
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = hit.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                color = badgeColor.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(5.dp)
                                             ) {
                                                 Text(
-                                                    text = hit.title,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
+                                                    text = if (isOnline) "ONLINE" else "OFFLINE",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.5.sp,
+                                                    color = badgeColor,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                 )
-                                                Surface(
-                                                    color = badgeColor.copy(alpha = 0.18f),
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = if (isOnline) "ONLINE" else "OFFLINE",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = badgeColor,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                }
                                             }
-                                            Text(
-                                                text = hit.subtitle,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val unit = state.preferences.distanceUnit
-                                            Text(
-                                                text = when {
-                                                    state.pickingShortcutTag != null -> {
-                                                        val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
-                                                        "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk jadikan alamat $tagLabel"
-                                                    }
-                                                    state.isPickingWaypoint -> "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk tambah sebagai singgah"
-                                                    else -> "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk rute offline 3D"
-                                                },
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
+                                            if (isSaved) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Bookmark,
+                                                    contentDescription = "Tersimpan",
+                                                    tint = AmberAlert,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
                                         }
+                                        Text(
+                                            text = hit.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = actionLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
 
                                     if (state.pickingShortcutTag == null && !state.isPickingWaypoint) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            AddressActionMiniChip(
-                                                icon = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                                label = if (isSaved) "Tersimpan" else "Simpan",
-                                                active = isSaved,
-                                                accent = AmberAlert,
-                                                tag = "save_hybrid_${hit.id}",
-                                                onClick = { onSaveHybridResult(hit, null) }
-                                            )
-                                            AddressActionMiniChip(
-                                                icon = Icons.Rounded.Home,
-                                                label = if (isHome) "Rumah ✓" else "Set Rumah",
-                                                active = isHome,
-                                                accent = MaterialTheme.colorScheme.primary,
-                                                tag = "set_home_hybrid_${hit.id}",
-                                                onClick = { onSaveHybridResult(hit, "RUMAH") }
-                                            )
-                                            AddressActionMiniChip(
-                                                icon = Icons.Rounded.Work,
-                                                label = if (isWork) "Kantor ✓" else "Set Kantor",
-                                                active = isWork,
-                                                accent = NeonMint,
-                                                tag = "set_work_hybrid_${hit.id}",
-                                                onClick = { onSaveHybridResult(hit, "KANTOR") }
-                                            )
+                                        Box {
+                                            IconButton(
+                                                onClick = { menuExpanded = true },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("hybrid_more_${hit.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MoreVert,
+                                                    contentDescription = "Opsi alamat ${hit.title}",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = menuExpanded,
+                                                onDismissRequest = { menuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isSaved) "Tersimpan di Favorit" else "Simpan ke Favorit") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                            contentDescription = null,
+                                                            tint = AmberAlert
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("save_hybrid_${hit.id}"),
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onSaveHybridResult(hit, null)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isHome) "Alamat Rumah ✓" else "Set Alamat Rumah") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Home,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("set_home_hybrid_${hit.id}"),
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onSaveHybridResult(hit, "RUMAH")
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isWork) "Alamat Kantor ✓" else "Set Alamat Kantor") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Work,
+                                                            contentDescription = null,
+                                                            tint = NeonMint
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("set_work_hybrid_${hit.id}"),
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onSaveHybridResult(hit, "KANTOR")
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -594,7 +664,8 @@ fun SearchDestinationOverlay(
                         item(key = "header_saved") {
                             Text(
                                 text = "Alamat Tersimpan & POI Offline",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)
                             )
@@ -610,158 +681,215 @@ fun SearchDestinationOverlay(
                         val isCustom = place.id.startsWith("custom_")
                         val isHome = place.shortcutTag == "RUMAH"
                         val isWork = place.shortcutTag == "KANTOR"
+                        val unit = state.preferences.distanceUnit
+                        val accentColor = when {
+                            isHome -> MaterialTheme.colorScheme.primary
+                            isWork -> NeonMint
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                        }
+                        val statusText = when {
+                            state.pickingShortcutTag != null -> {
+                                val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
+                                "${formatDistanceMeters(distM, unit)} • Jadikan alamat $tagLabel"
+                            }
+                            state.isPickingWaypoint -> "${formatDistanceMeters(distM, unit)} • Tambah singgah"
+                            isSameRegion -> "${formatDistanceMeters(distM, unit)} • Offline Siap"
+                            else -> "${formatDistanceMeters(distM, unit)} • Luar Kota"
+                        }
+
+                        var placeMenuExpanded by remember(place.id) { mutableStateOf(false) }
 
                         Surface(
                             onClick = { onSelectSavedPlace(place) },
                             color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(
                                 1.dp,
-                                when {
-                                    isHome -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                                    isWork -> NeonMint.copy(alpha = 0.7f)
-                                    else -> MaterialTheme.colorScheme.outline
-                                }
+                                if (isHome || isWork) accentColor.copy(alpha = 0.6f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("search_result_${place.id}")
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Row(
+                                modifier = Modifier.padding(
+                                    start = 10.dp,
+                                    end = if (state.pickingShortcutTag == null && !state.isPickingWaypoint) 2.dp else 10.dp,
+                                    top = 8.dp,
+                                    bottom = 8.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .background(
+                                            (if (isWork) NeonMint else MaterialTheme.colorScheme.primary).copy(alpha = 0.14f),
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .background(
-                                                MaterialTheme.colorScheme.primaryContainer,
-                                                CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = when {
-                                                isHome -> Icons.Rounded.Home
-                                                isWork -> Icons.Rounded.Work
-                                                else -> categoryIcon(place.category)
-                                            },
-                                            contentDescription = place.category,
-                                            tint = if (isWork) NeonMint else MaterialTheme.colorScheme.primary
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = when {
+                                            isHome -> Icons.Rounded.Home
+                                            isWork -> Icons.Rounded.Work
+                                            else -> categoryIcon(place.category)
+                                        },
+                                        contentDescription = place.category,
+                                        tint = if (isWork) NeonMint else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
 
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = place.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            place.shortcutTag?.let { tag ->
-                                                val tagColor = if (tag == "RUMAH") MaterialTheme.colorScheme.primary else NeonMint
-                                                Surface(
-                                                    color = tagColor.copy(alpha = 0.2f),
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = tag,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = tagColor,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                            if (isCustom && place.shortcutTag == null) {
-                                                Surface(
-                                                    color = AmberAlert.copy(alpha = 0.2f),
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "TERSIMPAN",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = AmberAlert,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            text = place.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        place.shortcutTag?.let { tag ->
+                                            val tagColor = if (tag == "RUMAH") MaterialTheme.colorScheme.primary else NeonMint
+                                            Surface(
+                                                color = tagColor.copy(alpha = 0.18f),
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = tag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.5.sp,
+                                                    color = tagColor,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
                                             }
                                         }
-                                        Text(
-                                            text = place.address,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val unit = state.preferences.distanceUnit
-                                        Text(
-                                            text = when {
-                                                state.pickingShortcutTag != null -> {
-                                                    val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
-                                                    "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk jadikan alamat $tagLabel"
-                                                }
-                                                state.isPickingWaypoint -> "Jarak ${formatDistanceMeters(distM, unit)} • Ketuk untuk tambah sebagai singgah"
-                                                isSameRegion -> "Jarak ${formatDistanceMeters(distM, unit)} • Offline Siap"
-                                                else -> "Luar Kota (${formatDistanceMeters(distM, unit)}) • Buka peta & rute tujuan"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                                        if (isCustom && place.shortcutTag == null) {
+                                            Surface(
+                                                color = AmberAlert.copy(alpha = 0.18f),
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "TERSIMPAN",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.5.sp,
+                                                    color = AmberAlert,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                     }
-
-                                    IconButton(
-                                        onClick = { onToggleFavorite(place) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            imageVector = if (place.isFavorite) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                            contentDescription = "Simpan favorit",
-                                            tint = if (place.isFavorite) AmberAlert else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Text(
+                                        text = place.address,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
 
                                 if (state.pickingShortcutTag == null && !state.isPickingWaypoint) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        AddressActionMiniChip(
-                                            icon = Icons.Rounded.Home,
-                                            label = if (isHome) "Rumah ✓" else "Set Rumah",
-                                            active = isHome,
-                                            accent = MaterialTheme.colorScheme.primary,
-                                            tag = "assign_home_${place.id}",
-                                            onClick = { onAssignPlaceShortcut(place, if (isHome) null else "RUMAH") }
-                                        )
-                                        AddressActionMiniChip(
-                                            icon = Icons.Rounded.Work,
-                                            label = if (isWork) "Kantor ✓" else "Set Kantor",
-                                            active = isWork,
-                                            accent = NeonMint,
-                                            tag = "assign_work_${place.id}",
-                                            onClick = { onAssignPlaceShortcut(place, if (isWork) null else "KANTOR") }
-                                        )
-                                        if (isCustom) {
-                                            AddressActionMiniChip(
-                                                icon = Icons.Rounded.DeleteOutline,
-                                                label = "Hapus",
-                                                active = false,
-                                                accent = HazardRed,
-                                                tag = "delete_custom_${place.id}",
-                                                onClick = { onDeleteCustomPlace(place.id) }
+                                    Box {
+                                        IconButton(
+                                            onClick = { placeMenuExpanded = true },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("saved_more_${place.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = "Opsi tempat ${place.name}",
+                                                tint = if (place.isFavorite) AmberAlert else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(19.dp)
                                             )
+                                        }
+                                        DropdownMenu(
+                                            expanded = placeMenuExpanded,
+                                            onDismissRequest = { placeMenuExpanded = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(if (place.isFavorite) "Hapus dari Favorit" else "Simpan ke Favorit") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (place.isFavorite) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                        contentDescription = null,
+                                                        tint = AmberAlert
+                                                    )
+                                                },
+                                                onClick = {
+                                                    placeMenuExpanded = false
+                                                    onToggleFavorite(place)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(if (isHome) "Hapus Pintasan Rumah" else "Set Alamat Rumah") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Home,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("assign_home_${place.id}"),
+                                                onClick = {
+                                                    placeMenuExpanded = false
+                                                    onAssignPlaceShortcut(place, if (isHome) null else "RUMAH")
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(if (isWork) "Hapus Pintasan Kantor" else "Set Alamat Kantor") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Work,
+                                                        contentDescription = null,
+                                                        tint = NeonMint
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("assign_work_${place.id}"),
+                                                onClick = {
+                                                    placeMenuExpanded = false
+                                                    onAssignPlaceShortcut(place, if (isWork) null else "KANTOR")
+                                                }
+                                            )
+                                            if (isCustom) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "Hapus Alamat",
+                                                            color = HazardRed
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.DeleteOutline,
+                                                            contentDescription = null,
+                                                            tint = HazardRed
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("delete_custom_${place.id}"),
+                                                    onClick = {
+                                                        placeMenuExpanded = false
+                                                        onDeleteCustomPlace(place.id)
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -789,20 +917,20 @@ private fun ShortcutAddressHeaderCard(
     Surface(
         onClick = onCardClick,
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag(cardTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(28.dp)
                     .background(accent.copy(alpha = 0.16f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -810,88 +938,41 @@ private fun ShortcutAddressHeaderCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = accent,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Surface(
+            IconButton(
                 onClick = onEditClick,
-                color = accent.copy(alpha = 0.15f),
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag(editTag)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditLocationAlt,
-                        contentDescription = "Ubah $title",
-                        tint = accent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Ubah",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Ubah $title",
+                    tint = accent,
+                    modifier = Modifier.size(17.dp)
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun AddressActionMiniChip(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    accent: Color,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = if (active) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (active) accent else MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag(tag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (active) accent else MaterialTheme.colorScheme.onSurface
-            )
         }
     }
 }
@@ -991,244 +1072,6 @@ fun ReportHazardSheetOverlay(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun OfflineMapsManagerScreen(
-    regions: List<OfflineRegionEntity>,
-    cachedOsmRegionIds: Set<String> = emptySet(),
-    downloadingRegionId: String?,
-    downloadProgress: Float,
-    onDownloadRegion: (String) -> Unit,
-    onActivateRegion: (String) -> Unit,
-    onClose: () -> Unit
-) {
-    BackHandler(onBack = onClose)
-    var cityFilter by remember { mutableStateOf("") }
-    val filteredRegions = remember(regions, cityFilter) {
-        val q = cityFilter.trim().lowercase()
-        if (q.isEmpty()) regions
-        else regions.filter { it.name.lowercase().contains(q) || it.subtitle.lowercase().contains(q) }
-    }
-
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("offline_maps_screen")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .widthIn(max = 640.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("offline_maps_back")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
-                }
-                Column {
-                    Text("Peta OSM & Offline Indonesia", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "${regions.size} kota besar siap rute offline • unduh tile OpenStreetMap per kota",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            OutlinedTextField(
-                value = cityFilter,
-                onValueChange = { cityFilter = it },
-                placeholder = { Text("Cari kota tujuan (mis. Jogja, Bali, Medan)...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (cityFilter.isNotEmpty()) {
-                        IconButton(onClick = { cityFilter = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Hapus pencarian")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("offline_city_search_field")
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 24.dp)
-            ) {
-                items(filteredRegions, key = { it.regionId }) { region ->
-                    val isDownloading = downloadingRegionId == region.regionId
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(22.dp),
-                        border = BorderStroke(
-                            1.5.dp,
-                            if (region.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("region_card_${region.regionId}")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .background(
-                                            if (region.isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                            RoundedCornerShape(14.dp)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Map,
-                                        contentDescription = null,
-                                        tint = if (region.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = region.name,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        if (region.isActive) {
-                                            Surface(
-                                                color = NeonMint.copy(alpha = 0.2f),
-                                                shape = RoundedCornerShape(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = "AKTIF",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = NeonMint,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = region.subtitle,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "${region.sizeMb} MB • ${region.roadCount} ruas • ${region.poiCount} POI",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-
-                            val isOsmCached = region.regionId in cachedOsmRegionIds
-                            if (isDownloading) {
-                                LinearProgressIndicator(
-                                    progress = { downloadProgress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50))
-                                )
-                                Text(
-                                    text = "Mengunduh tile OpenStreetMap (${(downloadProgress * 100).toInt()}%)...",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (!isOsmCached) {
-                                        Button(
-                                            onClick = { onDownloadRegion(region.regionId) },
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.testTag("download_region_${region.regionId}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Download,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Unduh Tile OSM")
-                                        }
-                                    } else {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = NeonMint,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "Tile OSM Siap",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = NeonMint
-                                            )
-                                        }
-                                    }
-                                    if (!region.isActive) {
-                                        OutlinedButton(
-                                            onClick = { onActivateRegion(region.regionId) },
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.testTag("activate_region_${region.regionId}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Navigation,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Gunakan Wilayah")
-                                        }
-                                    } else if (isOsmCached) {
-                                        Text(
-                                            text = "• Aktif",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
                             }
                         }
                     }

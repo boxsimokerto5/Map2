@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.EditLocationAlt
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -143,7 +142,6 @@ fun NavigationHudOverlay(
     onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenShortcutPicker: (String) -> Unit,
-    onOpenOfflineMaps: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenReportHazard: () -> Unit,
     onOpenVehiclePicker: () -> Unit,
@@ -224,7 +222,6 @@ fun NavigationHudOverlay(
                         gpsStatus = gpsStatus,
                         onMenuClick = onOpenMenu,
                         onSearchClick = onOpenSearch,
-                        onOfflineMapsClick = onOpenOfflineMaps,
                         onGpsStatusClick = onGpsStatusClick,
                         onToggleNightMode = onToggleNightMode,
                         onToggleVoice = onToggleVoice
@@ -725,8 +722,7 @@ fun NavigationHudOverlay(
                         state = state,
                         onSearchClick = onOpenSearch,
                         onQuickPlaceClick = onSelectQuickPlace,
-                        onOpenShortcutPicker = onOpenShortcutPicker,
-                        onOfflineMapsClick = onOpenOfflineMaps
+                        onOpenShortcutPicker = onOpenShortcutPicker
                     )
                     NavPhase.ROUTE_PREVIEW -> RoutePreviewBottomSheet(
                         routes = state.routeOptions,
@@ -773,7 +769,6 @@ private fun IdleTopSearchBar(
     gpsStatus: GpsVisualStatus,
     onMenuClick: () -> Unit,
     onSearchClick: () -> Unit,
-    onOfflineMapsClick: () -> Unit,
     onGpsStatusClick: () -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit
@@ -869,7 +864,6 @@ private fun IdleTopSearchBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                onClick = onOfflineMapsClick,
                 color = palette.hudGlass,
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.6f)),
@@ -892,12 +886,6 @@ private fun IdleTopSearchBar(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.DownloadForOffline,
-                        contentDescription = "Kelola peta offline",
-                        tint = NeonMint,
-                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -1736,8 +1724,7 @@ private fun IdleQuickBottomBar(
     state: NavUiState,
     onSearchClick: () -> Unit,
     onQuickPlaceClick: (SavedPlaceEntity) -> Unit,
-    onOpenShortcutPicker: (String) -> Unit,
-    onOfflineMapsClick: () -> Unit
+    onOpenShortcutPicker: (String) -> Unit
 ) {
     val palette = VeloWayTheme.mapPalette
     val regionPlaces = state.savedPlaces.filter { it.regionId == state.activePack.regionId }
@@ -1768,7 +1755,7 @@ private fun IdleQuickBottomBar(
             ) {
                 Column {
                     Text(
-                        text = "Navigasi 3D Siap Offline",
+                        text = "Peta Indonesia • Siap Offline",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -1868,13 +1855,6 @@ private fun IdleQuickBottomBar(
                     accent = NeonMint,
                     tag = "quick_edit_work_chip",
                     onClick = { onOpenShortcutPicker("KANTOR") }
-                )
-                QuickShortcutChip(
-                    icon = Icons.Rounded.DownloadForOffline,
-                    label = "Peta Offline",
-                    accent = PoliceBlue,
-                    tag = "quick_offline_maps_chip",
-                    onClick = onOfflineMapsClick
                 )
             }
         }

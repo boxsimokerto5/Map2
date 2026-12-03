@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">VeloWay</string>
-    <string name="search_destination_hint">Mau ke mana? (Peta Offline)</string>
-    <string name="offline_ready_badge">OFFLINE</string>
+    <string name="search_destination_hint">Cari tujuan di Indonesia...</string>
+    <string name="offline_ready_badge">Peta Indonesia</string>
     <string name="simulation_mode_badge">MODE SIMULASI</string>
     <string name="recenter_button">Pusatkan</string>
     <string name="start_navigation">Mulai Navigasi</string>

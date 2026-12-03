@@ -33,7 +33,6 @@ import com.example.ui.NavPhase
 import com.example.ui.NavViewModel
 import com.example.ui.NavigationHudOverlay
 import com.example.ui.NavigationMenuOverlay
-import com.example.ui.OfflineMapsManagerScreen
 import com.example.ui.ReportHazardSheetOverlay
 import com.example.ui.RouteStepsSheetOverlay
 import com.example.ui.SearchDestinationOverlay
@@ -121,7 +120,6 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 onOpenMenu = { viewModel.openOverlay(ActiveOverlay.MENU) },
                 onOpenSearch = { viewModel.openOverlay(ActiveOverlay.SEARCH) },
                 onOpenShortcutPicker = viewModel::openShortcutPicker,
-                onOpenOfflineMaps = { viewModel.openOverlay(ActiveOverlay.OFFLINE_MAPS) },
                 onOpenHistory = { viewModel.openOverlay(ActiveOverlay.HISTORY) },
                 onOpenReportHazard = { viewModel.openOverlay(ActiveOverlay.REPORT_HAZARD) },
                 onOpenVehiclePicker = { viewModel.openOverlay(ActiveOverlay.VEHICLE_PICKER) },
@@ -213,23 +211,6 @@ fun VeloWayApp(viewModel: NavViewModel = viewModel()) {
                 ReportHazardSheetOverlay(
                     currentRoadName = state.currentRoadName,
                     onSelectHazard = viewModel::reportHazard,
-                    onClose = viewModel::closeOverlay
-                )
-            }
-
-            // Offline Maps Manager
-            AnimatedVisibility(
-                visible = state.activeOverlay == ActiveOverlay.OFFLINE_MAPS,
-                enter = fadeIn() + slideInVertically { it / 6 },
-                exit = fadeOut() + slideOutVertically { it / 6 }
-            ) {
-                OfflineMapsManagerScreen(
-                    regions = state.offlineRegions,
-                    cachedOsmRegionIds = state.cachedOsmRegionIds,
-                    downloadingRegionId = state.downloadingRegionId,
-                    downloadProgress = state.downloadProgress,
-                    onDownloadRegion = viewModel::downloadOfflineRegion,
-                    onActivateRegion = viewModel::activateOfflineRegion,
                     onClose = viewModel::closeOverlay
                 )
             }
