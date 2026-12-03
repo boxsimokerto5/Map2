@@ -12,6 +12,9 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.VeloWayDatabase
 import com.example.data.local.VoiceVerbosity
 import com.example.location.LiveLocationTracker
+import com.example.location.NavigationForegroundService
+import com.example.location.NavigationServiceAction
+import com.example.location.NavigationServiceEvents
 import com.example.location.VoiceGuidanceManager
 import com.example.map.ComputedRoute
 import com.example.map.GeoMath
@@ -172,13 +175,27 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     private var tripStartTimeMs: Long = 0L
     private var lastRerouteAttemptMs: Long = 0L
     private var activeRouteRequestId: Long = 0L
+    private var lastNotifUpdateMs: Long = 0L
+    private var lastNotifStepIdx: Int = -1
 
     init {
         seedInitialOfflineData()
         observePersistence()
+        observeForegroundServiceActions()
         prewarmActiveRegionOsmCache()
         if (locationTracker.hasLocationPermission()) {
             startLocationAndCompassUpdates()
+        }
+    }
+
+    private fun observeForegroundServiceActions() {
+        viewModelScope.launch {
+            NavigationServiceEvents.actions.collectLatest { action ->
+                when (action) {
+                    NavigationServiceAction.STOP_NAVIGATION -> stopNavigation()
+                    NavigationServiceAction.TOGGLE_VOICE -> toggleVoiceGuidance()
+                }
+            }
         }
     }
 
@@ -515,6 +532,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 speechRate = prefs.voiceSpeechRate
             )
         }
+
+        syncForegroundNavigationNotification(force = false)
 
         // Auto-reroute if user strays > 110 meters from route segments (10s cooldown prevents cancellation storms)
         val nowMs = System.currentTimeMillis()
@@ -1029,6 +1048,15 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleVoiceGuidance() {
         val next = !_uiState.value.preferences.voiceEnabled
         viewModelScope.launch { prefsRepo.setVoiceEnabled(next) }
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    voiceEnabled = next,
+                    voiceVerbosity = if (next) VoiceVerbosity.FULL else VoiceVerbosity.MUTED
+                )
+            )
+        }
+        syncForegroundNavigationNotification(force = true)
         showToast(if (next) "Panduan suara aktif" else "Panduan suara dibisukan")
     }
 
@@ -1052,8 +1080,22 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         showToast(if (enabled) "Layar tetap menyala saat navigasi aktif" else "Layar mengikuti batas waktu sistem")
     }
 
+    fun setAutoPipEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoPipEnabled(enabled) }
+        showToast(if (enabled) "Jendela mini (PiP) otomatis aktif" else "Jendela mini (PiP) otomatis dinonaktifkan")
+    }
+
     fun setVoiceVerbosity(verbosity: VoiceVerbosity) {
         viewModelScope.launch { prefsRepo.setVoiceVerbosity(verbosity) }
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    voiceVerbosity = verbosity,
+                    voiceEnabled = verbosity != VoiceVerbosity.MUTED
+                )
+            )
+        }
+        syncForegroundNavigationNotification(force = true)
         showToast("Panduan suara: ${verbosity.label}")
     }
 
@@ -1959,6 +2001,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             speechRate = state.preferences.voiceSpeechRate
         )
 
+        syncForegroundNavigationNotification(force = true)
+
         if (simulateDrive) {
             runDriveSimulation(route)
         }
@@ -2096,6 +2140,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 checkHazardProximity(currentPos)
+                syncForegroundNavigationNotification(force = false)
                 delay(tickMs)
             }
 
@@ -2144,6 +2189,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 upcomingHazardAlert = null
             )
         }
+        NavigationForegroundService.stop(getApplication())
     }
 
     fun stopNavigation() {
@@ -2152,6 +2198,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         lastRerouteAttemptMs = 0L
         simJob?.cancel()
         cameraModeAnimJob?.cancel()
+        NavigationForegroundService.stop(getApplication())
+        lastNotifStepIdx = -1
+        lastNotifUpdateMs = 0L
         _uiState.update { state ->
             state.copy(
                 navPhase = NavPhase.IDLE,
@@ -2182,6 +2231,40 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+    }
+
+    private fun syncForegroundNavigationNotification(force: Boolean) {
+        val state = _uiState.value
+        if (state.navPhase != NavPhase.NAVIGATING || !state.hasLocationPermission) return
+        val route = state.selectedRoute ?: return
+        val now = System.currentTimeMillis()
+        if (!force && state.activeStepIndex == lastNotifStepIdx && (now - lastNotifUpdateMs) < 2000L) {
+            return
+        }
+        lastNotifStepIdx = state.activeStepIndex
+        lastNotifUpdateMs = now
+
+        val guidance = computeLaneGuidance(state)
+        val turnStep = guidance?.upcomingTurnStep ?: state.nextStep ?: state.activeStep
+        val turnDistM = guidance?.distanceToTurnMeters ?: state.distanceToNextTurnMeters
+        val distLabel = formatDistanceMeters(turnDistM, state.preferences.distanceUnit)
+        val title = if (turnStep != null) {
+            "${turnStep.instruction} • $distLabel"
+        } else {
+            "Menuju ${route.destinationName}"
+        }
+        val remDistLabel = formatDistanceMeters(state.remainingDistanceMeters, state.preferences.distanceUnit)
+        val remDurLabel = formatDurationSeconds(state.remainingDurationSeconds)
+        val etaLabel = formatEtaClock(state.remainingDurationSeconds)
+        val subtitle = "${state.currentRoadName} • Sisa $remDistLabel ($remDurLabel) • Tiba $etaLabel"
+
+        NavigationForegroundService.startOrUpdate(
+            context = getApplication(),
+            title = title,
+            subtitle = subtitle,
+            destination = route.destinationName,
+            voiceEnabled = state.preferences.voiceEnabled
+        )
     }
 
     fun reportHazard(type: HazardType) {
@@ -2297,6 +2380,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        NavigationForegroundService.stop(getApplication())
         voiceManager.shutdown()
     }
 }

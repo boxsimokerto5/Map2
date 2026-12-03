@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
@@ -63,6 +64,7 @@ fun SettingsMenuContent(
     onSelectDistanceUnit: (DistanceUnit) -> Unit,
     onSelectSpeedTolerance: (Int) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
+    onToggleAutoPip: (Boolean) -> Unit,
     onToggleNightMode: () -> Unit,
     onToggle3DMode: () -> Unit,
     onToggleAvoidHazards: () -> Unit,
@@ -287,6 +289,17 @@ fun SettingsMenuContent(
             checked = preferences.keepScreenOn,
             testTag = "settings_keep_screen_on",
             onCheckedChange = onToggleKeepScreenOn
+        )
+
+        SettingsToggleRowCard(
+            icon = Icons.Rounded.PictureInPictureAlt,
+            iconTint = NeonMint,
+            iconBg = NeonMint.copy(alpha = 0.15f),
+            title = "Jendela Mini (PiP) Otomatis",
+            subtitle = "Tampilkan peta mini saat membuka aplikasi lain selama navigasi",
+            checked = preferences.autoPipEnabled,
+            testTag = "settings_auto_pip",
+            onCheckedChange = onToggleAutoPip
         )
 
         SettingsToggleRowCard(

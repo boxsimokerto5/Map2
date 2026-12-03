@@ -44,7 +44,8 @@ data class UserPreferences(
     val hiddenPoiCategories: Set<PoiCategory> = emptySet(),
     val hiddenHazardTypes: Set<HazardType> = emptySet(),
     val showStreetLabels: Boolean = true,
-    val show3DBuildings: Boolean = true
+    val show3DBuildings: Boolean = true,
+    val autoPipEnabled: Boolean = true
 ) {
     val activeLayerFilterCount: Int
         get() = hiddenPoiCategories.size +
@@ -70,6 +71,7 @@ class UserPreferencesRepository(private val context: Context) {
         val HIDDEN_HAZARD_TYPES = stringSetPreferencesKey("hidden_hazard_types")
         val SHOW_STREET_LABELS = booleanPreferencesKey("show_street_labels")
         val SHOW_3D_BUILDINGS = booleanPreferencesKey("show_3d_buildings")
+        val AUTO_PIP_ENABLED = booleanPreferencesKey("auto_pip_enabled")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -103,7 +105,8 @@ class UserPreferencesRepository(private val context: Context) {
             hiddenPoiCategories = hiddenPois,
             hiddenHazardTypes = hiddenHazards,
             showStreetLabels = prefs[Keys.SHOW_STREET_LABELS] ?: true,
-            show3DBuildings = prefs[Keys.SHOW_3D_BUILDINGS] ?: true
+            show3DBuildings = prefs[Keys.SHOW_3D_BUILDINGS] ?: true,
+            autoPipEnabled = prefs[Keys.AUTO_PIP_ENABLED] ?: true
         )
     }
 
@@ -144,6 +147,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setAutoPipEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_PIP_ENABLED] = enabled }
     }
 
     suspend fun setVoiceVerbosity(verbosity: VoiceVerbosity) {

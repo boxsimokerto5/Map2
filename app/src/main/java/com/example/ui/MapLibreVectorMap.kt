@@ -143,6 +143,7 @@ fun MapLibreVectorMap(
     hiddenHazardTypes: Set<HazardType> = emptySet(),
     showStreetLabels: Boolean = true,
     show3DBuildings: Boolean = true,
+    isInPipMode: Boolean = false,
     onDirectCameraGesture: (lat: Double, lon: Double, zoomFactor: Float, bearingDeg: Float, pitchDeg: Float) -> Unit,
     onPoiTapped: (OfflinePoi) -> Unit,
     onHazardTapped: (HazardReportEntity) -> Unit,
@@ -181,6 +182,7 @@ fun MapLibreVectorMap(
     val latestOnVehicleTapped by rememberUpdatedState(onVehicleTapped)
     val latestOnLongPress by rememberUpdatedState(onMapLongPress)
     val latestOnTapDismiss by rememberUpdatedState(onMapTapDismiss)
+    val latestIsInPipMode by rememberUpdatedState(isInPipMode)
 
     var isUserDragging by remember { mutableStateOf(false) }
     var isProgrammaticMove by remember { mutableStateOf(false) }
@@ -203,8 +205,11 @@ fun MapLibreVectorMap(
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_PAUSE -> if (!latestIsInPipMode) mapView.onPause()
+                Lifecycle.Event.ON_STOP -> {
+                    mapView.onPause()
+                    mapView.onStop()
+                }
                 Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
                 else -> Unit
             }

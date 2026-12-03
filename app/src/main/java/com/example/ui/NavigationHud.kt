@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
@@ -178,8 +179,18 @@ fun NavigationHudOverlay(
     onOpenMapLayers: () -> Unit = {},
     onGpsStatusClick: () -> Unit = onOpenMyLocationInfo,
     onNotifyMessage: (String) -> Unit = {},
+    isInPipMode: Boolean = false,
+    onEnterPip: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    if (isInPipMode) {
+        PipMiniNavigationOverlay(
+            state = state,
+            modifier = modifier
+        )
+        return
+    }
+
     val palette = VeloWayTheme.mapPalette
     val gpsStatus = computeGpsVisualStatus(state)
     val laneGuidance = computeLaneGuidance(state)
@@ -599,7 +610,7 @@ fun NavigationHudOverlay(
                 }
             }
 
-            // History & Offline Log Button (shown outside active navigation to keep HUD uncluttered)
+            // History outside active navigation; Mini PiP button during active navigation
             if (state.navPhase != NavPhase.NAVIGATING) {
                 Surface(
                     onClick = onOpenHistory,
@@ -618,6 +629,34 @@ fun NavigationHudOverlay(
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(22.dp)
                         )
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = onEnterPip,
+                    color = palette.hudGlass,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.65f)),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .testTag("enter_pip_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Mode jendela mini Picture-in-Picture",
+                                tint = NeonMint,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "Mini",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 9.5.sp
+                            )
+                        }
                     }
                 }
             }
@@ -972,6 +1011,119 @@ private fun gpsStatusAccentColor(quality: GpsSignalQuality): Color = when (quali
     GpsSignalQuality.GOOD -> PoliceBlue
     GpsSignalQuality.SEARCHING, GpsSignalQuality.SIMULATING -> AmberAlert
     GpsSignalQuality.WEAK, GpsSignalQuality.NO_PERMISSION -> HazardRed
+}
+
+@Composable
+private fun PipMiniNavigationOverlay(
+    state: NavUiState,
+    modifier: Modifier = Modifier
+) {
+    val palette = VeloWayTheme.mapPalette
+    val guidance = computeLaneGuidance(state)
+    val turnStep = guidance?.upcomingTurnStep ?: state.nextStep ?: state.activeStep
+    val turnDistM = guidance?.distanceToTurnMeters ?: state.distanceToNextTurnMeters
+    val isImminent = guidance?.urgency == TurnUrgency.IMMINENT
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(6.dp)
+            .testTag("pip_mini_nav_overlay")
+    ) {
+        if (state.navPhase == NavPhase.NAVIGATING && turnStep != null) {
+            Surface(
+                color = if (isImminent) Color(0xFF431608) else Color(0xFF331806),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isImminent) HazardRed else AmberAlert.copy(alpha = 0.7f)
+                ),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .background(
+                                if (isImminent) HazardRed else AmberAlert,
+                                RoundedCornerShape(7.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = maneuverIcon(turnStep.maneuver),
+                            contentDescription = turnStep.instruction,
+                            tint = if (isImminent) Color.White else Color.Black,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = formatDistanceMeters(turnDistM, state.preferences.distanceUnit),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = turnStep.roadName.ifBlank { turnStep.instruction },
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = palette.hudGlass,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, palette.hudBorder),
+            shadowElevation = 6.dp,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(
+                            if (state.isSimulatingDrive) AmberAlert else NeonMint,
+                            CircleShape
+                        )
+                )
+                Text(
+                    text = if (state.navPhase == NavPhase.ARRIVED) {
+                        "Tiba di Tujuan"
+                    } else {
+                        "${formatDurationSeconds(state.remainingDurationSeconds)} • ${formatDistanceMeters(state.remainingDistanceMeters, state.preferences.distanceUnit)}"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
 }
 
 @Composable

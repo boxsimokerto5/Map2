@@ -213,14 +213,17 @@ class NavigationFeaturesTest {
     fun userPreferences_countsActiveLayerFiltersAccurately() {
         val defaultPrefs = UserPreferences()
         assertEquals(0, defaultPrefs.activeLayerFilterCount)
+        assertTrue(defaultPrefs.autoPipEnabled)
 
         val filteredPrefs = defaultPrefs.copy(
             hiddenPoiCategories = setOf(PoiCategory.FUEL, PoiCategory.PARKING),
             hiddenHazardTypes = setOf(HazardType.POLICE),
             showStreetLabels = false,
-            show3DBuildings = false
+            show3DBuildings = false,
+            autoPipEnabled = false
         )
         assertEquals(5, filteredPrefs.activeLayerFilterCount)
+        assertFalse(filteredPrefs.autoPipEnabled)
     }
 
     @Test
