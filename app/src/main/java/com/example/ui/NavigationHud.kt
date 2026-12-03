@@ -66,7 +66,9 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -179,6 +181,7 @@ fun NavigationHudOverlay(
     onOpenMapLayers: () -> Unit = {},
     onGpsStatusClick: () -> Unit = onOpenMyLocationInfo,
     onNotifyMessage: (String) -> Unit = {},
+    onShareEta: (ShareMode?) -> Unit = {},
     isInPipMode: Boolean = false,
     onEnterPip: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -375,7 +378,7 @@ fun NavigationHudOverlay(
             state.selectedPoiPreview != null && state.navPhase != NavPhase.NAVIGATING -> 186.dp
             state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 342.dp
             state.navPhase == NavPhase.ROUTE_PREVIEW -> 288.dp
-            state.navPhase == NavPhase.NAVIGATING -> 118.dp
+            state.navPhase == NavPhase.NAVIGATING -> 132.dp
             else -> 152.dp
         }
         Column(
@@ -692,7 +695,7 @@ fun NavigationHudOverlay(
             state.navPhase == NavPhase.ROUTE_PREVIEW -> 292.dp
             state.navPhase == NavPhase.ARRIVED -> 124.dp
             state.navPhase == NavPhase.IDLE -> 152.dp
-            else -> 118.dp
+            else -> 132.dp
         }
         Column(
             modifier = Modifier
@@ -739,6 +742,14 @@ fun NavigationHudOverlay(
                     onCoordinatesCopied = { coords ->
                         onNotifyMessage("Koordinat disalin: $coords")
                     },
+                    onShareLocation = {
+                        val mode = if (activeCard is MapPointInfoCard.DroppedPinInfo) {
+                            ShareMode.DROPPED_PIN
+                        } else {
+                            ShareMode.CURRENT_LOCATION
+                        }
+                        onShareEta(mode)
+                    },
                     onDismiss = onDismissInfoCard
                 )
             } else if (previewPoi != null && state.navPhase != NavPhase.NAVIGATING) {
@@ -753,6 +764,7 @@ fun NavigationHudOverlay(
                     onStartRoute = onStartRouteFromPreviewedPoi,
                     onAddAsWaypoint = onAddPreviewedPoiAsWaypoint,
                     onToggleSave = onToggleSavePreviewedPoi,
+                    onSharePoi = { onShareEta(ShareMode.POI_PREVIEW) },
                     onDismiss = onDismissPoiPreview
                 )
             } else {
@@ -761,7 +773,8 @@ fun NavigationHudOverlay(
                         state = state,
                         onSearchClick = onOpenSearch,
                         onQuickPlaceClick = onSelectQuickPlace,
-                        onOpenShortcutPicker = onOpenShortcutPicker
+                        onOpenShortcutPicker = onOpenShortcutPicker,
+                        onShareLocation = { onShareEta(ShareMode.CURRENT_LOCATION) }
                     )
                     NavPhase.ROUTE_PREVIEW -> RoutePreviewBottomSheet(
                         routes = state.routeOptions,
@@ -780,6 +793,7 @@ fun NavigationHudOverlay(
                         onOpenRouteDetails = onOpenRouteDetails,
                         onOpenWaypointPicker = onOpenWaypointPicker,
                         onRemoveWaypoint = onRemoveWaypoint,
+                        onShareEta = { onShareEta(ShareMode.TRIP_ETA) },
                         onStartDrive = { onStartNavigation(false) },
                         onStartSimulation = { onStartNavigation(true) },
                         onCancel = onStopNavigation
@@ -788,7 +802,8 @@ fun NavigationHudOverlay(
                         state = state,
                         onStopNavigation = onStopNavigation,
                         onToggleVoice = onToggleVoice,
-                        onToggleAutoZoom = onToggleAutoZoom
+                        onToggleAutoZoom = onToggleAutoZoom,
+                        onShareEta = { onShareEta(ShareMode.TRIP_ETA) }
                     )
                     NavPhase.ARRIVED -> ArrivedBottomCard(
                         destinationName = state.selectedRoute?.destinationName ?: "Tujuan",
@@ -1876,7 +1891,8 @@ private fun IdleQuickBottomBar(
     state: NavUiState,
     onSearchClick: () -> Unit,
     onQuickPlaceClick: (SavedPlaceEntity) -> Unit,
-    onOpenShortcutPicker: (String) -> Unit
+    onOpenShortcutPicker: (String) -> Unit,
+    onShareLocation: () -> Unit = {}
 ) {
     val palette = VeloWayTheme.mapPalette
     val regionPlaces = state.savedPlaces.filter { it.regionId == state.activePack.regionId }
@@ -1995,6 +2011,13 @@ private fun IdleQuickBottomBar(
                     )
                 }
                 QuickShortcutChip(
+                    icon = Icons.Rounded.Share,
+                    label = "Bagikan Lokasi",
+                    accent = NeonMint,
+                    tag = "quick_share_location_chip",
+                    onClick = onShareLocation
+                )
+                QuickShortcutChip(
                     icon = Icons.Rounded.EditLocationAlt,
                     label = "Ubah Rumah",
                     accent = MaterialTheme.colorScheme.primary,
@@ -2068,6 +2091,7 @@ private fun RoutePreviewBottomSheet(
     onOpenRouteDetails: (RouteSheetTab) -> Unit,
     onOpenWaypointPicker: () -> Unit,
     onRemoveWaypoint: (String) -> Unit,
+    onShareEta: () -> Unit = {},
     onStartDrive: () -> Unit,
     onStartSimulation: () -> Unit,
     onCancel: () -> Unit
@@ -2259,6 +2283,14 @@ private fun RoutePreviewBottomSheet(
                     accent = PoliceBlue,
                     tag = "route_steps_button",
                     onClick = onOpenRouteSteps
+                )
+                RouteSaveActionPill(
+                    icon = Icons.Rounded.Share,
+                    label = "Bagikan ETA",
+                    active = true,
+                    accent = NeonMint,
+                    tag = "route_share_eta_button",
+                    onClick = onShareEta
                 )
                 RouteSaveActionPill(
                     icon = Icons.Rounded.History,
@@ -2503,7 +2535,8 @@ private fun ActiveNavigationBottomSheet(
     state: NavUiState,
     onStopNavigation: () -> Unit,
     onToggleVoice: () -> Unit,
-    onToggleAutoZoom: () -> Unit
+    onToggleAutoZoom: () -> Unit,
+    onShareEta: () -> Unit = {}
 ) {
     val palette = VeloWayTheme.mapPalette
     val autoZoomActive = state.isAutoZoomEnabled && !state.isManualZoomOverride
@@ -2518,7 +2551,7 @@ private fun ActiveNavigationBottomSheet(
             .testTag("active_nav_bottom_sheet")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LinearProgressIndicator(
@@ -2531,168 +2564,220 @@ private fun ActiveNavigationBottomSheet(
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
 
+            // Row 1: Full-width Duration, Distance, and Arrival Clock Pill (no truncation)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(
+                Row(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = formatDurationSeconds(state.remainingDurationSeconds),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = formatDistanceMeters(state.remainingDistanceMeters, state.preferences.distanceUnit),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(13.dp)
+                        )
                         Text(
-                            text = formatDurationSeconds(state.remainingDurationSeconds),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.ExtraBold
+                            text = "Tiba ${formatEtaClock(state.remainingDurationSeconds)}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             ),
                             color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1,
                             softWrap = false
                         )
-                        Text(
-                            text = "•",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
+                    }
+                }
+            }
+
+            // Row 2: Balanced Action Strip — Auto-Zoom, Share ETA, Voice Toggle, Stop
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = onToggleAutoZoom,
+                    color = if (autoZoomActive) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (autoZoomActive) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .testTag("auto_zoom_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = "Status Auto-Zoom",
+                            tint = if (autoZoomActive) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(14.dp)
                         )
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = formatDistanceMeters(state.remainingDistanceMeters, state.preferences.distanceUnit),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.5.sp,
+                            text = when {
+                                !state.isAutoZoomEnabled -> "Tetap"
+                                state.isManualZoomOverride -> "Manual"
+                                else -> "Auto-Zoom"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (autoZoomActive) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
 
+                Surface(
+                    onClick = onShareEta,
+                    color = NeonMint.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .height(42.dp)
+                        .testTag("share_eta_button")
+                ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Bagikan lokasi dan estimasi tiba",
+                            tint = NeonMint,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
-                            text = "Tiba ${formatEtaClock(state.remainingDurationSeconds)}",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
+                            text = "Bagikan",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
                             ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = NeonMint,
                             maxLines = 1,
                             softWrap = false
                         )
-                        Surface(
-                            onClick = onToggleAutoZoom,
-                            color = if (autoZoomActive) {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(
-                                1.dp,
-                                if (autoZoomActive) {
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
-                                } else {
-                                    MaterialTheme.colorScheme.outline
-                                }
-                            ),
-                            modifier = Modifier.testTag("auto_zoom_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Speed,
-                                    contentDescription = "Status Auto-Zoom",
-                                    tint = if (autoZoomActive) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = when {
-                                        !state.isAutoZoomEnabled -> "Zoom Tetap"
-                                        state.isManualZoomOverride -> "Zoom Manual"
-                                        else -> "Auto-Zoom"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    color = if (autoZoomActive) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                IconButton(
+                    onClick = onToggleVoice,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                 ) {
-                    IconButton(
-                        onClick = onToggleVoice,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(44.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = if (state.preferences.voiceEnabled) {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            },
-                            contentDescription = stringResource(R.string.toggle_voice_desc),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = if (state.preferences.voiceEnabled) {
+                            Icons.AutoMirrored.Rounded.VolumeUp
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeOff
+                        },
+                        contentDescription = stringResource(R.string.toggle_voice_desc),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
-                    Button(
-                        onClick = onStopNavigation,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HazardRed,
-                            contentColor = Color.White
+                Button(
+                    onClick = onStopNavigation,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HazardRed,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(13.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(42.dp)
+                        .testTag("stop_navigation_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Stop,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.stop_navigation),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
                         ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("stop_navigation_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.stop_navigation),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

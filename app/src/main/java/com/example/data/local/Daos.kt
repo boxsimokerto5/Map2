@@ -113,3 +113,21 @@ interface TripHistoryDao {
     @Query("DELETE FROM trip_history")
     suspend fun clearAll()
 }
+
+@Dao
+interface RecentSearchDao {
+    @Query("SELECT * FROM recent_searches ORDER BY searchedAt DESC LIMIT 12")
+    fun observeRecent(): Flow<List<RecentSearchEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: RecentSearchEntity)
+
+    @Query("DELETE FROM recent_searches WHERE id NOT IN (SELECT id FROM recent_searches ORDER BY searchedAt DESC LIMIT :keepCount)")
+    suspend fun pruneOld(keepCount: Int = 12)
+
+    @Query("DELETE FROM recent_searches WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM recent_searches")
+    suspend fun clearAll()
+}

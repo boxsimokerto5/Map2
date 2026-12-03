@@ -54,6 +54,7 @@ import com.example.ui.NavigationMenuOverlay
 import com.example.ui.ReportHazardSheetOverlay
 import com.example.ui.RouteStepsSheetOverlay
 import com.example.ui.SearchDestinationOverlay
+import com.example.ui.ShareEtaSheetOverlay
 import com.example.ui.TripAndHazardHistoryScreen
 import com.example.ui.VehiclePickerSheetOverlay
 import com.example.ui.theme.VeloWayTheme
@@ -335,6 +336,7 @@ fun VeloWayApp(
                 onStartRouteFromDroppedPin = viewModel::startRouteFromDroppedPin,
                 onAddDroppedPinAsWaypoint = viewModel::addDroppedPinAsWaypoint,
                 onNotifyMessage = viewModel::notifyMessage,
+                onShareEta = viewModel::openShareEtaSheet,
                 isInPipMode = isInPipMode,
                 onEnterPip = onEnterPip
             )
@@ -362,6 +364,9 @@ fun VeloWayApp(
                         onStartShortcutPicker = viewModel::openShortcutPicker,
                         onCancelShortcutPicker = viewModel::cancelShortcutPicker,
                         onCancelWaypointPicker = viewModel::cancelWaypointPicker,
+                        onSelectRecentSearch = viewModel::selectRecentSearch,
+                        onDeleteRecentSearch = viewModel::deleteRecentSearch,
+                        onClearRecentSearches = viewModel::clearRecentSearches,
                         onClose = viewModel::closeOverlay
                     )
                 }
@@ -459,6 +464,7 @@ fun VeloWayApp(
                         state = state,
                         onStepClick = viewModel::focusCameraOnStep,
                         onFocusLocation = viewModel::focusCameraOnLocation,
+                        onShareEta = { viewModel.openShareEtaSheet(com.example.ui.ShareMode.TRIP_ETA) },
                         onClose = viewModel::closeOverlay
                     )
                 }
@@ -487,6 +493,27 @@ fun VeloWayApp(
                         onToggleStreetLabels = viewModel::toggleStreetLabelsLayer,
                         onToggle3DBuildings = viewModel::toggle3DBuildingsLayer,
                         onResetLayers = viewModel::resetMapLayers,
+                        onClose = viewModel::closeOverlay
+                    )
+                }
+
+                // Share Location & ETA Sheet
+                AnimatedVisibility(
+                    visible = state.activeOverlay == ActiveOverlay.SHARE_ETA,
+                    enter = fadeIn(tween(220)) + slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = 0.88f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) { it },
+                    exit = fadeOut(tween(180)) + slideOutVertically(
+                        animationSpec = tween(220)
+                    ) { it }
+                ) {
+                    ShareEtaSheetOverlay(
+                        state = state,
+                        onSaveFamilyContact = viewModel::saveFamilyShareContact,
+                        onNotifyMessage = viewModel::notifyMessage,
                         onClose = viewModel::closeOverlay
                     )
                 }

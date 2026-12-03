@@ -412,4 +412,53 @@ class NavigationFeaturesTest {
         assertTrue("Expected active nav recenter zoom >= 1.6f, got ${navCam.zoom}", navCam.zoom >= 1.6f)
         assertEquals(58f, navCam.pitchDeg, 0.1f)
     }
+
+    @Test
+    fun formatWhatsappPhone_normalizesIndonesianNumbersSafely() {
+        assertEquals("6281234567890", com.example.ui.formatWhatsappPhone("0812-3456-7890"))
+        assertEquals("6281234567890", com.example.ui.formatWhatsappPhone("+62 812 3456 7890"))
+        assertEquals("6281234567890", com.example.ui.formatWhatsappPhone("81234567890"))
+        assertEquals("", com.example.ui.formatWhatsappPhone("12345"))
+        assertEquals("", com.example.ui.formatWhatsappPhone(""))
+    }
+
+    @Test
+    fun buildShareMessagePayload_includesEtaClockDestinationAndMapUrl() {
+        val route = buildSampleRoute()
+        val state = NavUiState(
+            navPhase = NavPhase.NAVIGATING,
+            routeOptions = listOf(route),
+            selectedRouteIndex = 0,
+            vehiclePosition = LatLon(-7.267400, 112.741000),
+            currentRoadName = "Jl. Basuki Rahmat",
+            remainingDistanceMeters = 4200.0,
+            remainingDurationSeconds = 720
+        )
+
+        val ctx = com.example.ui.buildShareTargetContext(state, preferredMode = com.example.ui.ShareMode.TRIP_ETA)
+        assertEquals(com.example.ui.ShareMode.TRIP_ETA, ctx.mode)
+        assertEquals("Tunjungan Plaza", ctx.title)
+        assertNotNull(ctx.etaClock)
+
+        val payload = com.example.ui.buildShareMessagePayload(ctx, statusNote = "Sebentar lagi sampai")
+        assertTrue(payload.body.contains("Tunjungan Plaza"))
+        assertTrue(payload.body.contains("Jl. Basuki Rahmat"))
+        assertTrue(payload.body.contains("Sebentar lagi sampai"))
+        assertTrue(payload.body.contains("https://maps.google.com/?q=-7.267400,112.741000"))
+
+        val currentCtx = com.example.ui.buildShareTargetContext(state, preferredMode = com.example.ui.ShareMode.CURRENT_LOCATION)
+        val currentPayload = com.example.ui.buildShareMessagePayload(currentCtx)
+        assertEquals(com.example.ui.ShareMode.CURRENT_LOCATION, currentCtx.mode)
+        assertTrue(currentPayload.body.contains("Lokasi Saya"))
+        assertTrue(currentPayload.body.contains("https://maps.google.com/?q=-7.267400,112.741000"))
+    }
+
+    @Test
+    fun buildRecentSearchKey_deduplicatesNormalizedTitleAndNearbyLocation() {
+        val k1 = com.example.ui.buildRecentSearchKey("Jalan Kenjeran No. 85", -7.2451, 112.7652)
+        val k2 = com.example.ui.buildRecentSearchKey("  jalan kenjeran no. 85 ", -7.2452, 112.7651)
+        val kDifferent = com.example.ui.buildRecentSearchKey("Jalan Pemuda No. 10", -7.2655, 112.7410)
+        assertEquals(k1, k2)
+        assertFalse(k1 == kDifferent)
+    }
 }

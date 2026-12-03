@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ fun MapPointInfoBottomCard(
     onAddPinAsWaypoint: () -> Unit,
     onRecenter: () -> Unit,
     onCoordinatesCopied: (String) -> Unit,
+    onShareLocation: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -294,7 +296,7 @@ fun MapPointInfoBottomCard(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (isMyLocation) "Salin Koordinat" else "Salin",
+                        text = "Salin",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -307,10 +309,10 @@ fun MapPointInfoBottomCard(
                         1.dp,
                         if (isSaved) AmberAlert else MaterialTheme.colorScheme.outline
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier
                         .height(48.dp)
-                        .then(if (isMyLocation) Modifier.weight(0.9f) else Modifier)
+                        .then(if (isMyLocation) Modifier.weight(0.95f) else Modifier)
                         .testTag("info_save_place_button")
                 ) {
                     Icon(
@@ -319,11 +321,40 @@ fun MapPointInfoBottomCard(
                         tint = if (isSaved) AmberAlert else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = if (isSaved) "Tersimpan" else "Simpan",
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                OutlinedButton(
+                    onClick = onShareLocation,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .then(if (isMyLocation) Modifier.weight(1f) else Modifier)
+                        .testTag("info_share_location_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Bagikan posisi ke WhatsApp atau kontak",
+                        tint = NeonMint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    if (isMyLocation) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Bagikan",
+                            color = NeonMint,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 if (isMyLocation && !state.isFollowingVehicle) {

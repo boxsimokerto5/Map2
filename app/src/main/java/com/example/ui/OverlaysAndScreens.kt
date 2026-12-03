@@ -100,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.HazardReportEntity
+import com.example.data.local.RecentSearchEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TripHistoryEntity
 import com.example.map.GeoMath
@@ -132,6 +133,9 @@ fun SearchDestinationOverlay(
     onStartShortcutPicker: (String) -> Unit,
     onCancelShortcutPicker: () -> Unit,
     onCancelWaypointPicker: () -> Unit = {},
+    onSelectRecentSearch: (RecentSearchEntity) -> Unit = {},
+    onDeleteRecentSearch: (String) -> Unit = {},
+    onClearRecentSearches: () -> Unit = {},
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -180,6 +184,29 @@ fun SearchDestinationOverlay(
     }
 
     val hybridResults = state.hybridSearchResults
+
+    val filteredRecentSearches = remember(
+        state.recentSearches,
+        state.searchQuery,
+        state.selectedSearchCategory,
+        hybridResults
+    ) {
+        if (state.selectedSearchCategory != "ALL") {
+            emptyList()
+        } else {
+            val q = state.searchQuery.trim().lowercase()
+            state.recentSearches.filter { recent ->
+                val matchesQuery = q.isEmpty() ||
+                    recent.title.lowercase().contains(q) ||
+                    recent.subtitle.lowercase().contains(q) ||
+                    recent.queryText.lowercase().contains(q)
+                val alreadyInHybrid = q.isNotEmpty() && hybridResults.any {
+                    it.title.equals(recent.title, ignoreCase = true)
+                }
+                matchesQuery && !alreadyInHybrid
+            }
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -437,7 +464,11 @@ fun SearchDestinationOverlay(
 
             Spacer(Modifier.height(4.dp))
 
-            if (filteredPlaces.isEmpty() && hybridResults.isEmpty() && !state.isSearchingOnline) {
+            if (filteredPlaces.isEmpty() &&
+                hybridResults.isEmpty() &&
+                filteredRecentSearches.isEmpty() &&
+                !state.isSearchingOnline
+            ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -466,6 +497,144 @@ fun SearchDestinationOverlay(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp)
                 ) {
+                    if (filteredRecentSearches.isNotEmpty()) {
+                        item(key = "header_recent_searches") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = PoliceBlue,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Pencarian Terakhir",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PoliceBlue
+                                    )
+                                }
+                                if (state.searchQuery.isBlank()) {
+                                    Surface(
+                                        onClick = onClearRecentSearches,
+                                        color = Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.testTag("clear_recent_searches_button")
+                                    ) {
+                                        Text(
+                                            text = "Hapus Semua",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        items(filteredRecentSearches, key = { "recent_${it.id}" }) { recent ->
+                            val distM = GeoMath.haversineMeters(
+                                state.vehiclePosition,
+                                LatLon(recent.lat, recent.lon)
+                            )
+                            val unit = state.preferences.distanceUnit
+                            val subInfo = when {
+                                state.pickingShortcutTag != null -> {
+                                    val tagLabel = if (state.pickingShortcutTag == "RUMAH") "Rumah" else "Kantor"
+                                    "${formatDistanceMeters(distM, unit)} • Jadikan alamat $tagLabel"
+                                }
+                                state.isPickingWaypoint -> "${formatDistanceMeters(distM, unit)} • Tambah singgah"
+                                else -> "${formatDistanceMeters(distM, unit)} • Ketuk untuk pilih ulang"
+                            }
+
+                            Surface(
+                                onClick = { onSelectRecentSearch(recent) },
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, PoliceBlue.copy(alpha = 0.34f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("recent_search_${recent.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        start = 10.dp,
+                                        end = 2.dp,
+                                        top = 7.dp,
+                                        bottom = 7.dp
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .background(PoliceBlue.copy(alpha = 0.14f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = "Pencarian terakhir ${recent.title}",
+                                            tint = PoliceBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = recent.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = recent.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = subInfo,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PoliceBlue,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { onDeleteRecentSearch(recent.id) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("delete_recent_${recent.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Hapus ${recent.title} dari riwayat",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (hybridResults.isNotEmpty()) {
                         item(key = "header_hybrid") {
                             Text(
@@ -660,7 +829,7 @@ fun SearchDestinationOverlay(
                         }
                     }
 
-                    if (filteredPlaces.isNotEmpty() && hybridResults.isNotEmpty()) {
+                    if (filteredPlaces.isNotEmpty() && (hybridResults.isNotEmpty() || filteredRecentSearches.isNotEmpty())) {
                         item(key = "header_saved") {
                             Text(
                                 text = "Alamat Tersimpan & POI Offline",

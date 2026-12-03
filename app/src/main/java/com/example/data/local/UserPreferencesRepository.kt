@@ -45,7 +45,9 @@ data class UserPreferences(
     val hiddenHazardTypes: Set<HazardType> = emptySet(),
     val showStreetLabels: Boolean = true,
     val show3DBuildings: Boolean = true,
-    val autoPipEnabled: Boolean = true
+    val autoPipEnabled: Boolean = true,
+    val familyContactName: String = "",
+    val familyWhatsappPhone: String = ""
 ) {
     val activeLayerFilterCount: Int
         get() = hiddenPoiCategories.size +
@@ -72,6 +74,8 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_STREET_LABELS = booleanPreferencesKey("show_street_labels")
         val SHOW_3D_BUILDINGS = booleanPreferencesKey("show_3d_buildings")
         val AUTO_PIP_ENABLED = booleanPreferencesKey("auto_pip_enabled")
+        val FAMILY_CONTACT_NAME = stringPreferencesKey("family_contact_name")
+        val FAMILY_WHATSAPP_PHONE = stringPreferencesKey("family_whatsapp_phone")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -106,7 +110,9 @@ class UserPreferencesRepository(private val context: Context) {
             hiddenHazardTypes = hiddenHazards,
             showStreetLabels = prefs[Keys.SHOW_STREET_LABELS] ?: true,
             show3DBuildings = prefs[Keys.SHOW_3D_BUILDINGS] ?: true,
-            autoPipEnabled = prefs[Keys.AUTO_PIP_ENABLED] ?: true
+            autoPipEnabled = prefs[Keys.AUTO_PIP_ENABLED] ?: true,
+            familyContactName = prefs[Keys.FAMILY_CONTACT_NAME].orEmpty(),
+            familyWhatsappPhone = prefs[Keys.FAMILY_WHATSAPP_PHONE].orEmpty()
         )
     }
 
@@ -151,6 +157,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoPipEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_PIP_ENABLED] = enabled }
+    }
+
+    suspend fun setFamilyShareContact(name: String, phone: String) {
+        context.dataStore.edit {
+            it[Keys.FAMILY_CONTACT_NAME] = name.trim()
+            it[Keys.FAMILY_WHATSAPP_PHONE] = phone.trim()
+        }
     }
 
     suspend fun setVoiceVerbosity(verbosity: VoiceVerbosity) {

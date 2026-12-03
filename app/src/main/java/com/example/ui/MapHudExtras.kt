@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material3.Button
@@ -137,6 +138,7 @@ fun PoiPreviewBottomCard(
     onStartRoute: () -> Unit,
     onAddAsWaypoint: () -> Unit,
     onToggleSave: () -> Unit,
+    onSharePoi: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -279,6 +281,23 @@ fun PoiPreviewBottomCard(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(if (isFavorited) "Favorit" else "Simpan")
+                }
+
+                OutlinedButton(
+                    onClick = onSharePoi,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.7f)),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("poi_preview_share")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Bagikan lokasi POI",
+                        tint = NeonMint,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
                 if (canAddAsWaypoint) {

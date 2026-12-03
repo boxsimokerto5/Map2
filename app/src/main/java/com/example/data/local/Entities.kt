@@ -58,3 +58,16 @@ data class TripHistoryEntity(
     val wasSimulated: Boolean,
     val completedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "recent_searches")
+data class RecentSearchEntity(
+    @PrimaryKey val id: String,
+    val queryText: String,
+    val title: String,
+    val subtitle: String,
+    val lat: Double,
+    val lon: Double,
+    val regionHint: String? = null,
+    val source: String = "OFFLINE_STREET",
+    val searchedAt: Long = System.currentTimeMillis()
+)

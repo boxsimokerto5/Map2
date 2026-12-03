@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.DistanceUnit
 import com.example.data.local.HazardReportEntity
+import com.example.data.local.RecentSearchEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TripHistoryEntity
 import com.example.data.local.UserPreferences
@@ -32,6 +33,7 @@ import com.example.map.OfflineRouter
 import com.example.map.OsrmRoutingRepository
 import com.example.map.PoiCategory
 import com.example.map.RouteStep
+import com.example.map.SearchResultSource
 import com.example.map.VehicleAvatar
 import com.example.map.WaypointStop
 import kotlinx.coroutines.Job
@@ -61,7 +63,8 @@ enum class ActiveOverlay {
     HISTORY,
     VEHICLE_PICKER,
     ROUTE_STEPS,
-    MAP_LAYERS
+    MAP_LAYERS,
+    SHARE_ETA
 }
 
 enum class RouteSheetTab {
@@ -118,6 +121,7 @@ data class NavUiState(
     val upcomingHazardAlert: HazardReportEntity? = null,
     val distanceToUpcomingHazardM: Int = 0,
     val activeOverlay: ActiveOverlay = ActiveOverlay.NONE,
+    val sharePreferredMode: ShareMode? = null,
     val routeSheetInitialTab: RouteSheetTab = RouteSheetTab.STEPS,
     val historyReturnToMenu: Boolean = false,
     val droppedPin: DroppedMapPin? = null,
@@ -132,6 +136,7 @@ data class NavUiState(
     val isSearchingOnline: Boolean = false,
     val isOnlineSearchAvailable: Boolean = true,
     val savedPlaces: List<SavedPlaceEntity> = emptyList(),
+    val recentSearches: List<RecentSearchEntity> = emptyList(),
     val hazards: List<HazardReportEntity> = emptyList(),
     val tripHistory: List<TripHistoryEntity> = emptyList(),
     val toastMessage: String? = null
@@ -294,6 +299,12 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             db.tripHistoryDao().observeAll().collectLatest { list ->
                 _uiState.update { it.copy(tripHistory = list) }
+            }
+        }
+
+        viewModelScope.launch {
+            db.recentSearchDao().observeRecent().collectLatest { list ->
+                _uiState.update { it.copy(recentSearches = list) }
             }
         }
     }
@@ -1085,6 +1096,15 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         showToast(if (enabled) "Jendela mini (PiP) otomatis aktif" else "Jendela mini (PiP) otomatis dinonaktifkan")
     }
 
+    fun saveFamilyShareContact(name: String, phone: String) {
+        viewModelScope.launch { prefsRepo.setFamilyShareContact(name, phone) }
+        if (phone.isBlank()) {
+            showToast("Kontak keluarga dihapus")
+        } else {
+            showToast("Kontak WhatsApp ${name.ifBlank { "Keluarga" }} disimpan")
+        }
+    }
+
     fun setVoiceVerbosity(verbosity: VoiceVerbosity) {
         viewModelScope.launch { prefsRepo.setVoiceVerbosity(verbosity) }
         _uiState.update {
@@ -1200,6 +1220,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeOverlay = overlay,
+                sharePreferredMode = if (overlay == ActiveOverlay.SHARE_ETA) it.sharePreferredMode else null,
                 activeInfoCard = if (overlay != ActiveOverlay.NONE) null else it.activeInfoCard,
                 routeSheetInitialTab = if (overlay == ActiveOverlay.ROUTE_STEPS) RouteSheetTab.STEPS else it.routeSheetInitialTab,
                 historyReturnToMenu = if (overlay == ActiveOverlay.HISTORY) false else it.historyReturnToMenu,
@@ -1208,6 +1229,16 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 isOnlineSearchAvailable = if (overlay == ActiveOverlay.SEARCH) {
                     hybridSearchRepo.isNetworkAvailable()
                 } else it.isOnlineSearchAvailable
+            )
+        }
+    }
+
+    fun openShareEtaSheet(mode: ShareMode? = null) {
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.SHARE_ETA,
+                sharePreferredMode = mode,
+                activeInfoCard = null
             )
         }
     }
@@ -1285,6 +1316,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.NONE,
+                sharePreferredMode = null,
                 historyReturnToMenu = false,
                 pickingShortcutTag = null,
                 isPickingWaypoint = false
@@ -1373,6 +1405,16 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectHybridSearchResult(result: HybridSearchResult) {
+        val currentQuery = _uiState.value.searchQuery.trim()
+        recordRecentSearch(
+            queryText = currentQuery.ifBlank { result.title },
+            title = result.title,
+            subtitle = result.subtitle,
+            lat = result.lat,
+            lon = result.lon,
+            regionHint = result.regionHint,
+            source = result.source.name
+        )
         val shortcutTag = _uiState.value.pickingShortcutTag
         if (shortcutTag != null) {
             saveHybridResultAsPlace(result, shortcutTag = shortcutTag)
@@ -1435,6 +1477,65 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 destinationName = result.title,
                 destinationAddress = result.subtitle
             )
+        }
+    }
+
+    fun selectRecentSearch(recent: RecentSearchEntity) {
+        val resolvedSource = if (recent.source == SearchResultSource.ONLINE_ADDRESS.name) {
+            SearchResultSource.ONLINE_ADDRESS
+        } else {
+            SearchResultSource.OFFLINE_STREET
+        }
+        selectHybridSearchResult(
+            HybridSearchResult(
+                id = recent.id,
+                title = recent.title,
+                subtitle = recent.subtitle,
+                lat = recent.lat,
+                lon = recent.lon,
+                regionHint = recent.regionHint,
+                source = resolvedSource
+            )
+        )
+    }
+
+    fun deleteRecentSearch(id: String) {
+        viewModelScope.launch {
+            db.recentSearchDao().deleteById(id)
+        }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch {
+            db.recentSearchDao().clearAll()
+        }
+        showToast("Riwayat pencarian dibersihkan")
+    }
+
+    private fun recordRecentSearch(
+        queryText: String,
+        title: String,
+        subtitle: String,
+        lat: Double,
+        lon: Double,
+        regionHint: String?,
+        source: String
+    ) {
+        val key = buildRecentSearchKey(title, lat, lon)
+        val entry = RecentSearchEntity(
+            id = key,
+            queryText = queryText.ifBlank { title },
+            title = title,
+            subtitle = subtitle,
+            lat = lat,
+            lon = lon,
+            regionHint = regionHint,
+            source = source,
+            searchedAt = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            db.recentSearchDao().upsert(entry)
+            db.recentSearchDao().pruneOld(keepCount = 12)
         }
     }
 
@@ -1655,6 +1756,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSavedPlace(place: SavedPlaceEntity) {
+        val fromSearch = _uiState.value.activeOverlay == ActiveOverlay.SEARCH
+        val searchText = _uiState.value.searchQuery.trim()
         val shortcutTag = _uiState.value.pickingShortcutTag
         if (shortcutTag != null) {
             assignPlaceShortcut(place, shortcutTag)
@@ -1669,6 +1772,17 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 latLon = LatLon(place.lat, place.lon)
             )
             return
+        }
+        if (fromSearch) {
+            recordRecentSearch(
+                queryText = searchText.ifBlank { place.name },
+                title = place.name,
+                subtitle = place.address,
+                lat = place.lat,
+                lon = place.lon,
+                regionHint = place.regionId,
+                source = "SAVED_PLACE"
+            )
         }
         closeOverlay()
         _uiState.update { it.copy(droppedPin = null, selectedPoiPreview = null) }
@@ -2462,4 +2576,11 @@ internal fun computeRecenterCameraState(
         anchorYFraction = targetAnchor,
         focusNonce = currentFocusNonce + 1L
     )
+}
+
+internal fun buildRecentSearchKey(title: String, lat: Double, lon: Double): String {
+    val normTitle = title.trim().lowercase(Locale.ROOT)
+    val latKey = (lat * 1000.0).roundToInt()
+    val lonKey = (lon * 1000.0).roundToInt()
+    return "rs_${normTitle.hashCode()}_${latKey}_${lonKey}"
 }

@@ -42,8 +42,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,6 +88,7 @@ fun RouteStepsSheetOverlay(
     state: NavUiState,
     onStepClick: (RouteStep) -> Unit,
     onFocusLocation: (LatLon, String) -> Unit = { _, _ -> },
+    onShareEta: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -439,6 +443,31 @@ fun RouteStepsSheetOverlay(
                                     }
                                 )
                             }
+                        }
+
+                        Button(
+                            onClick = onShareEta,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonMint,
+                                contentColor = Color(0xFF002412)
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .height(48.dp)
+                                .testTag("route_sheet_share_eta_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Bagikan ETA ke WhatsApp / Keluarga",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
