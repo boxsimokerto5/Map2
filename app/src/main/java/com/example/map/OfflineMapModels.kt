@@ -193,3 +193,51 @@ data class WaypointStop(
     val address: String,
     val latLon: LatLon
 )
+
+data class SummarizedRouteStep(
+    val step: RouteStep,
+    val sourceStepStartIndex: Int,
+    val sourceStepEndIndex: Int,
+    val aggregatedDistanceMeters: Double
+)
+
+fun summarizeRouteManeuverSteps(steps: List<RouteStep>): List<SummarizedRouteStep> {
+    if (steps.isEmpty()) return emptyList()
+    val anchors = mutableListOf<Int>()
+    for (i in steps.indices) {
+        val m = steps[i].maneuver
+        if (i == 0 || i == steps.lastIndex || m != ManeuverType.STRAIGHT) {
+            anchors.add(i)
+        }
+    }
+    return anchors.mapIndexed { pos, anchorIdx ->
+        val nextAnchorIdx = anchors.getOrNull(pos + 1) ?: steps.lastIndex
+        val endIdx = if (pos == anchors.lastIndex) anchorIdx else (nextAnchorIdx - 1).coerceAtLeast(anchorIdx)
+        val aggDist = if (pos == anchors.lastIndex) {
+            0.0
+        } else {
+            var sum = 0.0
+            for (j in anchorIdx until nextAnchorIdx) {
+                sum += steps[j].distanceToNextMeters
+            }
+            sum
+        }
+        SummarizedRouteStep(
+            step = steps[anchorIdx],
+            sourceStepStartIndex = anchorIdx,
+            sourceStepEndIndex = endIdx,
+            aggregatedDistanceMeters = aggDist
+        )
+    }
+}
+
+fun countSummarizedRouteSteps(steps: List<RouteStep>): Int {
+    if (steps.isEmpty()) return 0
+    var count = 0
+    for (i in steps.indices) {
+        if (i == 0 || i == steps.lastIndex || steps[i].maneuver != ManeuverType.STRAIGHT) {
+            count++
+        }
+    }
+    return count
+}

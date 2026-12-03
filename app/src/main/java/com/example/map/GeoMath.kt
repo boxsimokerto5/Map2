@@ -24,7 +24,8 @@ data class MapCamera3D(
     val bearingDeg: Float = 0f,
     val pitchDeg: Float = 56f,
     val zoom: Float = 1.0f,
-    val anchorYFraction: Float = 0.68f
+    val anchorYFraction: Float = 0.68f,
+    val focusNonce: Long = 0L
 )
 
 object GeoMath {

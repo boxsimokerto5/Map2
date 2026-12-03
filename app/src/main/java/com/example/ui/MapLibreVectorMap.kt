@@ -283,6 +283,7 @@ fun MapLibreVectorMap(
     // Persistent, non-canceling flow syncing camera + vehicle together to eliminate wobble/jitter
     LaunchedEffect(mapRef) {
         val map = mapRef ?: return@LaunchedEffect
+        var lastAnimatedFocusNonce = latestCamera.focusNonce
         snapshotFlow {
             Triple(
                 camera,
@@ -301,7 +302,13 @@ fun MapLibreVectorMap(
                     ?.setGeoJson(FeatureCollection.fromFeature(vehicleFeature))
             }
 
-            if (isUserDragging || isFlyInAnimating) return@collect
+            val focusRequested = cam.focusNonce != lastAnimatedFocusNonce
+            if (focusRequested) {
+                lastAnimatedFocusNonce = cam.focusNonce
+                isUserDragging = false
+            } else if (isUserDragging || isFlyInAnimating) {
+                return@collect
+            }
 
             if (lastAppliedTopPad != 0) {
                 lastAppliedTopPad = 0
@@ -317,7 +324,8 @@ fun MapLibreVectorMap(
             val curLon = current.target?.longitude ?: 0.0
             val distM = GeoMath.haversineMeters(LatLon(curLat, curLon), LatLon(cam.centerLat, cam.centerLon))
 
-            val needsUpdate = distM > 0.12 ||
+            val needsUpdate = focusRequested ||
+                distM > 0.12 ||
                 abs(current.zoom - targetZoom) > 0.008 ||
                 abs(GeoMath.shortestAngleDelta(current.bearing.toFloat(), targetBearing.toFloat())) > 0.35f ||
                 abs(current.tilt - targetTilt) > 0.35
@@ -329,15 +337,17 @@ fun MapLibreVectorMap(
                     .bearing(targetBearing)
                     .tilt(targetTilt)
                     .build()
-                val shouldAnimateSwoop = distM > 160.0 ||
+                val shouldAnimateSwoop = focusRequested ||
+                    distM > 160.0 ||
                     abs(current.tilt - targetTilt) > 8.0 ||
                     abs(current.zoom - targetZoom) > 0.45
                 isProgrammaticMove = true
                 if (shouldAnimateSwoop) {
                     isFlyInAnimating = true
+                    val animDurationMs = if (focusRequested) 620 else 420
                     map.animateCamera(
                         CameraUpdateFactory.newCameraPosition(nextCam),
-                        420,
+                        animDurationMs,
                         object : MapLibreMap.CancelableCallback {
                             override fun onCancel() {
                                 isFlyInAnimating = false

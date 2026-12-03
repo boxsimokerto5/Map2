@@ -22,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -123,6 +124,7 @@ import com.example.map.HazardType
 import com.example.map.ManeuverType
 import com.example.map.VehicleAvatar
 import com.example.map.WaypointStop
+import com.example.map.countSummarizedRouteSteps
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.HazardRed
 import com.example.ui.theme.NeonMint
@@ -365,16 +367,22 @@ fun NavigationHudOverlay(
             state.selectedPoiPreview != null && state.navPhase != NavPhase.NAVIGATING -> 186.dp
             state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 342.dp
             state.navPhase == NavPhase.ROUTE_PREVIEW -> 288.dp
-            else -> 172.dp
+            state.navPhase == NavPhase.NAVIGATING -> 118.dp
+            else -> 152.dp
         }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = rightBottomPadding),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (!state.isFollowingVehicle && !state.isRouteOverview) {
+            val showRecenterButton = !state.isRouteOverview && when (state.navPhase) {
+                NavPhase.NAVIGATING -> !state.isFollowingVehicle || state.isManualZoomOverride
+                NavPhase.ARRIVED -> !state.isFollowingVehicle
+                NavPhase.IDLE, NavPhase.ROUTE_PREVIEW -> !state.isFollowingVehicle || state.camera.zoom < 1.48f
+            }
+            if (showRecenterButton) {
                 Surface(
                     onClick = onRecenter,
                     color = palette.hudGlass,
@@ -647,8 +655,8 @@ fun NavigationHudOverlay(
             state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 348.dp
             state.navPhase == NavPhase.ROUTE_PREVIEW -> 292.dp
             state.navPhase == NavPhase.ARRIVED -> 124.dp
-            state.navPhase == NavPhase.IDLE -> 144.dp
-            else -> 132.dp
+            state.navPhase == NavPhase.IDLE -> 152.dp
+            else -> 118.dp
         }
         Column(
             modifier = Modifier
@@ -990,7 +998,7 @@ private fun ActiveManeuverBanner(
     val instruction = upcomingStep?.instruction ?: state.currentRoadName
     val distMeters = guidance?.distanceToTurnMeters ?: state.distanceToNextTurnMeters
     val distText = formatDistanceMeters(distMeters, state.preferences.distanceUnit)
-    val totalSteps = state.selectedRoute?.steps?.size ?: 0
+    val totalSteps = state.selectedRoute?.let { countSummarizedRouteSteps(it.steps) } ?: 0
     val urgency = guidance?.urgency ?: TurnUrgency.NORMAL
 
     val bannerBg = when (urgency) {
@@ -1422,7 +1430,7 @@ private fun RoutePreviewManeuverBanner(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "${route.steps.size} langkah",
+                        text = "${countSummarizedRouteSteps(route.steps)} langkah",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
@@ -2114,7 +2122,7 @@ private fun RoutePreviewBottomSheet(
                 )
                 RouteSaveActionPill(
                     icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                    label = "Langkah (${selected.steps.size})",
+                    label = "Langkah (${countSummarizedRouteSteps(selected.steps)})",
                     active = true,
                     accent = PoliceBlue,
                     tag = "route_steps_button",
@@ -2370,67 +2378,99 @@ private fun ActiveNavigationBottomSheet(
 
     Surface(
         color = palette.hudGlass,
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, palette.hudBorder),
-        shadowElevation = 16.dp,
+        shadowElevation = 14.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("active_nav_bottom_sheet")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LinearProgressIndicator(
                 progress = { state.routeProgress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(50)),
-                color = NeonMint,
+                color = MaterialTheme.colorScheme.secondary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = formatDurationSeconds(state.remainingDurationSeconds),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = NeonMint
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
-                            text = "• ${formatDistanceMeters(state.remainingDistanceMeters, state.preferences.distanceUnit)}",
+                            text = "•",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = formatDistanceMeters(state.remainingDistanceMeters, state.preferences.distanceUnit),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Tiba ${formatEtaClock(state.remainingDurationSeconds)} • ${state.selectedRoute?.destinationName.orEmpty()}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Tiba ${formatEtaClock(state.remainingDurationSeconds)}",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            softWrap = false
                         )
                         Surface(
                             onClick = onToggleAutoZoom,
-                            color = if (autoZoomActive) NeonMint.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (autoZoomActive) {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
                             shape = RoundedCornerShape(50),
                             border = BorderStroke(
                                 1.dp,
-                                if (autoZoomActive) NeonMint.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+                                if (autoZoomActive) {
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
                             ),
                             modifier = Modifier.testTag("auto_zoom_pill")
                         ) {
@@ -2442,7 +2482,11 @@ private fun ActiveNavigationBottomSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Speed,
                                     contentDescription = "Status Auto-Zoom",
-                                    tint = if (autoZoomActive) NeonMint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (autoZoomActive) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
@@ -2451,25 +2495,40 @@ private fun ActiveNavigationBottomSheet(
                                         state.isManualZoomOverride -> "Zoom Manual"
                                         else -> "Auto-Zoom"
                                     },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (autoZoomActive) NeonMint else MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = if (autoZoomActive) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     IconButton(
                         onClick = onToggleVoice,
                         modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                             .minimumInteractiveComponentSize()
+                            .size(44.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                     ) {
                         Icon(
-                            imageVector = if (state.preferences.voiceEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                            imageVector = if (state.preferences.voiceEnabled) {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            },
                             contentDescription = stringResource(R.string.toggle_voice_desc),
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
 
@@ -2480,17 +2539,27 @@ private fun ActiveNavigationBottomSheet(
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .height(44.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("stop_navigation_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Stop,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.stop_navigation))
+                        Text(
+                            text = stringResource(R.string.stop_navigation),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }

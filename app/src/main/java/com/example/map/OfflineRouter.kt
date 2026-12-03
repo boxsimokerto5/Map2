@@ -497,14 +497,18 @@ object OfflineRouter {
         nodeChain.reverse()
         edgeChain.reverse()
 
+        val prependedOrigin = GeoMath.haversineMeters(origin, LatLon(startNode.lat, startNode.lon)) > 20.0
+        val appendedDestination = GeoMath.haversineMeters(LatLon(endNode.lat, endNode.lon), destination) > 20.0
         val polyline = buildList {
-            if (GeoMath.haversineMeters(origin, LatLon(startNode.lat, startNode.lon)) > 20.0) {
-                add(origin)
-            }
+            if (prependedOrigin) add(origin)
             nodeChain.forEach { add(LatLon(it.lat, it.lon)) }
-            if (GeoMath.haversineMeters(LatLon(endNode.lat, endNode.lon), destination) > 20.0) {
-                add(destination)
-            }
+            if (appendedDestination) add(destination)
+        }
+
+        val alignedEdges = buildList {
+            if (prependedOrigin) add(edgeChain.firstOrNull())
+            addAll(edgeChain)
+            if (appendedDestination) add(edgeChain.lastOrNull())
         }
 
         var totalDistance = 0.0
@@ -513,7 +517,7 @@ object OfflineRouter {
         for (i in 0 until polyline.size - 1) {
             val segDist = GeoMath.haversineMeters(polyline[i], polyline[i + 1])
             totalDistance += segDist
-            val edge = edgeChain.getOrNull(i)
+            val edge = alignedEdges.getOrNull(i)
             val speedKmh = (edge?.speedLimitKmh ?: 40) * 0.72
             totalDurationSec += segDist / (speedKmh / 3.6).coerceAtLeast(5.0)
         }
@@ -524,7 +528,7 @@ object OfflineRouter {
         val steps = mutableListOf<RouteStep>()
         for (i in polyline.indices) {
             val pt = polyline[i]
-            val edge = edgeChain.getOrNull(i) ?: edgeChain.lastOrNull()
+            val edge = alignedEdges.getOrNull(i) ?: alignedEdges.lastOrNull()
             val roadName = edge?.roadName ?: "Jalan Lokal"
             val speedLimit = edge?.speedLimitKmh ?: 40
             val distToNext = if (i < polyline.size - 1) GeoMath.haversineMeters(pt, polyline[i + 1]) else 0.0
@@ -565,12 +569,21 @@ object OfflineRouter {
             )
         }
 
+        val outsidePackCoverage = pack.isProceduralFallback ||
+            GeoMath.haversineMeters(origin, LatLon(startNode.lat, startNode.lon)) > 600.0 ||
+            GeoMath.haversineMeters(LatLon(endNode.lat, endNode.lon), destination) > 600.0
+        val resolvedLabel = if (!isAlternate && outsidePackCoverage) {
+            "Jalur Offline (Arah Langsung)"
+        } else {
+            label
+        }
+
         val usesAlleyShortcut = edgeChain.any { it.roadClass == RoadClass.ALLEY }
         val durationSec = totalDurationSec.roundToInt().coerceAtLeast(30)
         val finalTarget = polyline.lastOrNull() ?: destination
         return ComputedRoute(
             id = id,
-            label = label,
+            label = resolvedLabel,
             destinationName = destinationName,
             destinationAddress = destinationAddress,
             polyline = polyline,

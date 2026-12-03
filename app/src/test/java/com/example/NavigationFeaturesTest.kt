@@ -293,4 +293,120 @@ class NavigationFeaturesTest {
         assertEquals(216, h)
         assertEquals(3.0, h.toDouble() / w.toDouble(), 0.02)
     }
+
+    @Test
+    fun buildDedupedOsrmRouteNodes_eliminatesZeroMeterDuplicatesAndKeepsTurnAtJunction() {
+        val step1 = com.example.map.OsrmStepDto(
+            distance = 120.0,
+            duration = 12.0,
+            name = "Jl. Raya Gampeng",
+            maneuver = com.example.map.OsrmManeuverDto(type = "depart", modifier = "straight"),
+            geometry = com.example.map.OsrmGeometryDto(
+                coordinates = listOf(
+                    listOf(112.0100, -7.8000),
+                    listOf(112.0110, -7.8000)
+                )
+            )
+        )
+        val step2 = com.example.map.OsrmStepDto(
+            distance = 220.0,
+            duration = 20.0,
+            name = "Jl. Letjen Sutoyo",
+            maneuver = com.example.map.OsrmManeuverDto(type = "turn", modifier = "right"),
+            geometry = com.example.map.OsrmGeometryDto(
+                coordinates = listOf(
+                    listOf(112.0110, -7.8000), // exact duplicate boundary coord
+                    listOf(112.0110, -7.8015)
+                )
+            )
+        )
+        val step3 = com.example.map.OsrmStepDto(
+            distance = 0.0,
+            duration = 0.0,
+            name = "Jl. Letjen Sutoyo",
+            maneuver = com.example.map.OsrmManeuverDto(type = "arrive"),
+            geometry = com.example.map.OsrmGeometryDto(
+                coordinates = listOf(
+                    listOf(112.0110, -7.8015),
+                    listOf(112.0110, -7.8015)
+                )
+            )
+        )
+        val nodes = com.example.map.buildDedupedOsrmRouteNodes(
+            listOf(com.example.map.OsrmLegDto(distance = 340.0, duration = 32.0, steps = listOf(step1, step2, step3)))
+        )
+
+        assertEquals(3, nodes.size)
+        assertEquals("depart", nodes[0].step.maneuver.type)
+        assertEquals("turn", nodes[1].step.maneuver.type)
+        assertTrue(nodes[1].isStepStart)
+        assertEquals("arrive", nodes[2].step.maneuver.type)
+        nodes.zipWithNext { a, b ->
+            val segMeters = com.example.map.GeoMath.haversineMeters(a.point, b.point)
+            assertTrue("Expected positive segment spacing, got $segMeters", segMeters >= 1.5)
+        }
+    }
+
+    @Test
+    fun summarizeRouteManeuverSteps_groupsStraightVerticesAndAggregatesDistances() {
+        val route = buildSampleRoute() // START(120m) -> STRAIGHT(80m) -> LEFT(140m) -> RIGHT(90m) -> ARRIVE(0m)
+        val summarized = com.example.map.summarizeRouteManeuverSteps(route.steps)
+
+        assertEquals(4, summarized.size)
+        assertEquals(4, com.example.map.countSummarizedRouteSteps(route.steps))
+        assertEquals(ManeuverType.START, summarized[0].step.maneuver)
+        assertEquals(200.0, summarized[0].aggregatedDistanceMeters, 0.1)
+        assertEquals(0, summarized[0].sourceStepStartIndex)
+        assertEquals(1, summarized[0].sourceStepEndIndex)
+
+        assertEquals(ManeuverType.LEFT, summarized[1].step.maneuver)
+        assertEquals(140.0, summarized[1].aggregatedDistanceMeters, 0.1)
+        assertEquals(ManeuverType.ARRIVE, summarized.last().step.maneuver)
+        assertEquals(0.0, summarized.last().aggregatedDistanceMeters, 0.01)
+    }
+
+    @Test
+    fun recenterCameraState_zoomsIntoStreetAndFocusesRoadAhead() {
+        val vehiclePos = LatLon(-7.2674, 112.7410)
+        val idleCam = com.example.ui.computeRecenterCameraState(
+            vehiclePosition = vehiclePos,
+            vehicleBearingDeg = 0f, // heading due North
+            speedKmh = 0,
+            navPhase = NavPhase.IDLE,
+            is3DMode = true,
+            isAutoZoomEnabled = true,
+            distanceToNextTurnMeters = 200.0,
+            selectedRoute = null,
+            activeStepIndex = 0,
+            nextManeuver = null,
+            currentFocusNonce = 3L
+        )
+        assertEquals(4L, idleCam.focusNonce)
+        assertTrue("Expected zoomed-in street focus >= 1.7f, got ${idleCam.zoom}", idleCam.zoom >= 1.7f)
+        assertTrue("Expected 3D forward tilt >= 54f, got ${idleCam.pitchDeg}", idleCam.pitchDeg >= 54f)
+        // Camera target should look ahead North of vehicle
+        assertTrue("Expected centerLat north of vehiclePos", idleCam.centerLat > vehiclePos.lat)
+        val forwardOffsetM = com.example.map.GeoMath.haversineMeters(
+            vehiclePos,
+            LatLon(idleCam.centerLat, idleCam.centerLon)
+        )
+        assertTrue("Expected forward focus offset 40..80m, got $forwardOffsetM", forwardOffsetM in 40.0..80.0)
+
+        val navCam = com.example.ui.computeRecenterCameraState(
+            vehiclePosition = vehiclePos,
+            vehicleBearingDeg = 90f,
+            speedKmh = 60,
+            navPhase = NavPhase.NAVIGATING,
+            is3DMode = true,
+            isAutoZoomEnabled = true,
+            distanceToNextTurnMeters = 300.0,
+            selectedRoute = buildSampleRoute(),
+            activeStepIndex = 0,
+            nextManeuver = ManeuverType.LEFT,
+            currentFocusNonce = idleCam.focusNonce
+        )
+        assertEquals(5L, navCam.focusNonce)
+        assertTrue("Expected active nav recenter zoom >= 1.6f, got ${navCam.zoom}", navCam.zoom >= 1.6f)
+        assertEquals(58f, navCam.pitchDeg, 0.1f)
+    }
 }

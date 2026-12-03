@@ -74,6 +74,7 @@ import com.example.map.ManeuverType
 import com.example.map.RouteHazardSummary
 import com.example.map.RouteStep
 import com.example.map.RouteStopEta
+import com.example.map.summarizeRouteManeuverSteps
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.NeonMint
 import kotlinx.coroutines.launch
@@ -90,14 +91,24 @@ fun RouteStepsSheetOverlay(
     BackHandler(onBack = onClose)
 
     val route = state.selectedRoute ?: return
+    val summarizedSteps = remember(route.id, route.steps) {
+        summarizeRouteManeuverSteps(route.steps)
+    }
     val isNavigating = state.navPhase == NavPhase.NAVIGATING
-    val upcomingIndex = if (isNavigating) {
-        (state.activeStepIndex + 1).coerceAtMost(route.steps.lastIndex)
+    val activeSummaryIdx = if (isNavigating) {
+        summarizedSteps.indexOfFirst {
+            state.activeStepIndex in it.sourceStepStartIndex..it.sourceStepEndIndex
+        }.coerceAtLeast(0)
+    } else {
+        0
+    }
+    val upcomingSummaryIndex = if (isNavigating) {
+        (activeSummaryIdx + 1).coerceAtMost(summarizedSteps.lastIndex.coerceAtLeast(0))
     } else {
         -1
     }
     val initialScrollIndex = if (isNavigating) {
-        state.activeStepIndex.coerceIn(0, route.steps.lastIndex.coerceAtLeast(0))
+        activeSummaryIdx.coerceIn(0, summarizedSteps.lastIndex.coerceAtLeast(0))
     } else {
         0
     }
@@ -244,7 +255,7 @@ fun RouteStepsSheetOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${route.destinationName} • ${route.steps.size} langkah",
+                            text = "${route.destinationName} • ${summarizedSteps.size} langkah",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -323,7 +334,7 @@ fun RouteStepsSheetOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     RouteDetailsTabPill(
-                        label = "Langkah (${route.steps.size})",
+                        label = "Langkah (${summarizedSteps.size})",
                         selected = selectedTab == RouteSheetTab.STEPS,
                         accent = MaterialTheme.colorScheme.primary,
                         testTag = "route_tab_steps",
@@ -368,17 +379,18 @@ fun RouteStepsSheetOverlay(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            itemsIndexed(route.steps) { index, step ->
-                                val isCompleted = isNavigating && index < state.activeStepIndex
-                                val isUpcoming = isNavigating && index == upcomingIndex
-                                val isCurrentSegment = isNavigating && index == state.activeStepIndex
+                            itemsIndexed(summarizedSteps) { index, summary ->
+                                val step = summary.step
+                                val isCompleted = isNavigating && index < activeSummaryIdx
+                                val isUpcoming = isNavigating && index == upcomingSummaryIndex
+                                val isCurrentSegment = isNavigating && index == activeSummaryIdx
                                 val isFirst = index == 0
-                                val isLast = index == route.steps.lastIndex
+                                val isLast = index == summarizedSteps.lastIndex
 
                                 val displayStepDistance = if (isCurrentSegment && state.distanceToNextTurnMeters > 0.0) {
                                     state.distanceToNextTurnMeters
                                 } else {
-                                    step.distanceToNextMeters
+                                    summary.aggregatedDistanceMeters
                                 }
 
                                 RouteStepTimelineRow(

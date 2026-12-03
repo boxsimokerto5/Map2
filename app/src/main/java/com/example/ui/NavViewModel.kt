@@ -176,6 +176,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     private var bearingAnimJob: Job? = null
     private var cameraModeAnimJob: Job? = null
     private var tripStartTimeMs: Long = 0L
+    private var lastRerouteAttemptMs: Long = 0L
+    private var activeRouteRequestId: Long = 0L
 
     init {
         seedInitialOfflineData()
@@ -306,14 +308,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
 
                 val resolvedPack = when {
                     nearestPack != null -> nearestPack
-                    GeoMath.haversineMeters(gpsLatLon, state.activePack.center) > 25000.0 -> {
-                        if (state.activePack.isProceduralFallback &&
-                            GeoMath.haversineMeters(gpsLatLon, state.activePack.center) < 1500.0
-                        ) {
-                            state.activePack
-                        } else {
-                            OfflineCityPackCatalog.buildProceduralPackAround(reading.lat, reading.lon)
-                        }
+                    !state.activePack.isProceduralFallback ||
+                        GeoMath.haversineMeters(gpsLatLon, state.activePack.center) >= 1500.0 -> {
+                        OfflineCityPackCatalog.buildProceduralPackAround(reading.lat, reading.lon)
                     }
                     else -> state.activePack
                 }
@@ -522,19 +519,30 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        // Auto-reroute if user strays > 110 meters from route segments
+        // Auto-reroute if user strays > 110 meters from route segments (10s cooldown prevents cancellation storms)
+        val nowMs = System.currentTimeMillis()
         val minSegDist = route.polyline.zipWithNext().minOfOrNull { (a, b) ->
             GeoMath.pointToSegmentDistanceMeters(pos, a, b)
         } ?: 0.0
-        if (minSegDist > 110.0) {
-            showToast("Menghitung ulang rute offline...")
+        if (minSegDist > 110.0 && routeCalcJob?.isActive != true && nowMs - lastRerouteAttemptMs >= 10_000L) {
+            lastRerouteAttemptMs = nowMs
+            showToast(
+                if (osrmRoutingRepo.isNetworkAvailable()) "Menghitung ulang rute..."
+                else "Menghitung ulang rute offline..."
+            )
             voiceManager.speak(
                 "Menghitung ulang rute",
-                dedupeKey = "reroute",
+                dedupeKey = "reroute_${nowMs / 10_000L}",
                 enabled = state.preferences.voiceVerbosity != VoiceVerbosity.MUTED,
                 speechRate = state.preferences.voiceSpeechRate
             )
-            planRouteTo(dest, route.destinationName, route.destinationAddress, autoStart = true)
+            planRouteTo(
+                destination = dest,
+                destinationName = route.destinationName,
+                destinationAddress = route.destinationAddress,
+                autoStart = true,
+                resetWaypoints = false
+            )
         }
 
         checkHazardProximity(pos)
@@ -660,7 +668,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     centerLon = midLon,
                     pitchDeg = 0f,
                     anchorYFraction = 0.50f,
-                    zoom = overviewZoom
+                    zoom = overviewZoom,
+                    focusNonce = current.camera.focusNonce + 1L
                 )
             )
         }
@@ -733,37 +742,18 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         bearingAnimJob?.cancel()
         cameraModeAnimJob?.cancel()
         val state = _uiState.value
-        val route = state.selectedRoute
-        val routeLookahead = if (state.navPhase == NavPhase.NAVIGATING && route != null) {
-            GeoMath.computePolylineLookaheadBearing(route.polyline, state.activeStepIndex, 0.0, 26.0)
-        } else null
-        val targetHeading = if (state.navPhase == NavPhase.NAVIGATING && state.speedKmh <= 6 && routeLookahead != null) {
-            routeLookahead
-        } else state.vehicleBearingDeg
-        val targetBearing = if (state.preferences.is3DMode) targetHeading else 0f
-        val targetPitch = if (state.preferences.is3DMode) {
-            if (state.navPhase == NavPhase.NAVIGATING) 58f else 54f
-        } else 0f
-        val targetAnchor = if (state.preferences.is3DMode) {
-            if (state.navPhase == NavPhase.NAVIGATING) 0.72f else 0.68f
-        } else 0.50f
-        val targetZoom = if (state.navPhase == NavPhase.NAVIGATING && state.isAutoZoomEnabled) {
-            GeoMath.computeNavigationAutoZoom(
-                speedKmh = state.speedKmh.coerceAtLeast(35),
-                distanceToTurnMeters = state.distanceToNextTurnMeters,
-                nextManeuver = state.nextStep?.maneuver
-            )
-        } else if (state.navPhase == NavPhase.NAVIGATING) {
-            1.55f
-        } else {
-            1.05f
-        }
-        val chaseTarget = computeForwardChaseTarget(
-            vehiclePos = state.vehiclePosition,
-            bearingDeg = targetBearing,
-            zoom = targetZoom,
-            is3D = state.preferences.is3DMode,
-            isNavigating = state.navPhase == NavPhase.NAVIGATING
+        val nextCamera = computeRecenterCameraState(
+            vehiclePosition = state.vehiclePosition,
+            vehicleBearingDeg = state.vehicleBearingDeg,
+            speedKmh = state.speedKmh,
+            navPhase = state.navPhase,
+            is3DMode = state.preferences.is3DMode,
+            isAutoZoomEnabled = state.isAutoZoomEnabled,
+            distanceToNextTurnMeters = state.distanceToNextTurnMeters,
+            selectedRoute = state.selectedRoute,
+            activeStepIndex = state.activeStepIndex,
+            nextManeuver = state.nextStep?.maneuver,
+            currentFocusNonce = state.camera.focusNonce
         )
 
         _uiState.update { current ->
@@ -772,15 +762,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 isManualBearing = false,
                 isRouteOverview = false,
                 isManualZoomOverride = false,
-                vehicleBearingDeg = targetHeading,
-                camera = current.camera.copy(
-                    centerLat = chaseTarget.lat,
-                    centerLon = chaseTarget.lon,
-                    bearingDeg = targetBearing,
-                    pitchDeg = targetPitch,
-                    anchorYFraction = targetAnchor,
-                    zoom = targetZoom
-                )
+                vehicleBearingDeg = if (current.preferences.is3DMode) nextCamera.bearingDeg else current.vehicleBearingDeg,
+                camera = nextCamera
             )
         }
     }
@@ -795,7 +778,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 camera = state.camera.copy(
                     centerLat = step.lat,
                     centerLon = step.lon,
-                    zoom = 1.45f
+                    zoom = 1.60f,
+                    focusNonce = state.camera.focusNonce + 1L
                 )
             )
         }
@@ -812,7 +796,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 camera = state.camera.copy(
                     centerLat = latLon.lat,
                     centerLon = latLon.lon,
-                    zoom = 1.45f
+                    zoom = 1.55f,
+                    focusNonce = state.camera.focusNonce + 1L
                 )
             )
         }
@@ -850,7 +835,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 camera = it.camera.copy(
                     centerLat = pin.latLon.lat,
                     centerLon = pin.latLon.lon,
-                    zoom = it.camera.zoom.coerceAtLeast(1.18f)
+                    zoom = it.camera.zoom.coerceAtLeast(1.18f),
+                    focusNonce = it.camera.focusNonce + 1L
                 )
             )
         }
@@ -1165,14 +1151,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 destinationName = route.destinationName,
                 destinationAddress = route.destinationAddress,
                 autoStart = activePhase == NavPhase.NAVIGATING,
-                resetWaypoints = false
+                resetWaypoints = false,
+                keepSimulationIfActive = activePhase == NavPhase.NAVIGATING && wasSimulating
             )
-            if (activePhase == NavPhase.NAVIGATING && wasSimulating) {
-                _uiState.value.selectedRoute?.let { recalculated ->
-                    _uiState.update { it.copy(isSimulatingDrive = true) }
-                    runDriveSimulation(recalculated)
-                }
-            }
         }
     }
 
@@ -1378,7 +1359,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 maxDistanceMeters = 35_000.0
             )
 
-            if (nearestPack != null && nearestPack.regionId != state.activePack.regionId) {
+            if (!state.hasRealGpsFix && nearestPack != null && nearestPack.regionId != state.activePack.regionId) {
                 val intercityDistKm = (GeoMath.haversineMeters(state.vehiclePosition, targetPos) / 1000.0).roundToInt()
                 db.offlineRegionDao().setActiveRegion(nearestPack.regionId)
                 prefsRepo.setActiveRegionId(nearestPack.regionId)
@@ -1395,7 +1376,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 showToast("Luar Kota ($intercityDistKm km) • Peta ${nearestPack.name} dibuka")
-            } else if (nearestPack == null && GeoMath.haversineMeters(state.vehiclePosition, targetPos) > 25_000.0) {
+            } else if (!state.hasRealGpsFix && nearestPack == null && GeoMath.haversineMeters(state.vehiclePosition, targetPos) > 25_000.0) {
                 val localPack = OfflineCityPackCatalog.buildProceduralPackAround(targetPos.lat, targetPos.lon)
                 val startPos = localPack.nodeMap["p_1_1"]?.let { LatLon(it.lat, it.lon) } ?: localPack.center
                 _uiState.update {
@@ -1515,7 +1496,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 camera = it.camera.copy(
                     centerLat = poi.lat,
                     centerLon = poi.lon,
-                    zoom = it.camera.zoom.coerceAtLeast(1.18f)
+                    zoom = it.camera.zoom.coerceAtLeast(1.18f),
+                    focusNonce = it.camera.focusNonce + 1L
                 )
             )
         }
@@ -1657,7 +1639,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             val targetPos = LatLon(place.lat, place.lon)
             val knownPack = OfflineCityPackCatalog.allPacks.firstOrNull { it.regionId == place.regionId }
 
-            if (knownPack != null && knownPack.regionId != state.activePack.regionId) {
+            if (!state.hasRealGpsFix && knownPack != null && knownPack.regionId != state.activePack.regionId) {
                 val intercityDistKm = (GeoMath.haversineMeters(state.vehiclePosition, targetPos) / 1000.0).roundToInt()
                 db.offlineRegionDao().setActiveRegion(knownPack.regionId)
                 prefsRepo.setActiveRegionId(knownPack.regionId)
@@ -1672,7 +1654,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 showToast("Luar Kota ($intercityDistKm km) • Peta ${knownPack.name} dibuka")
-            } else if (knownPack == null && GeoMath.haversineMeters(state.vehiclePosition, targetPos) > 25_000.0) {
+            } else if (!state.hasRealGpsFix && knownPack == null && GeoMath.haversineMeters(state.vehiclePosition, targetPos) > 25_000.0) {
                 val localPack = OfflineCityPackCatalog.buildProceduralPackAround(targetPos.lat, targetPos.lon)
                 val startPos = localPack.nodeMap["p_1_1"]?.let { LatLon(it.lat, it.lon) } ?: localPack.center
                 _uiState.update {
@@ -1706,39 +1688,68 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         destinationName: String,
         destinationAddress: String,
         autoStart: Boolean = false,
-        resetWaypoints: Boolean = true
+        resetWaypoints: Boolean = true,
+        keepSimulationIfActive: Boolean = false
     ) {
         val state = _uiState.value
-        val pack = state.activePack
         val origin = state.vehiclePosition
-        val regionalHazards = state.hazards.filter { it.regionId == pack.regionId }
         val activeWaypoints = if (resetWaypoints) emptyList() else state.waypoints
+        val hasInternet = osrmRoutingRepo.isNetworkAvailable()
+        val requestId = ++activeRouteRequestId
+        routeCalcJob?.cancel()
 
-        val offlineRoutes = OfflineRouter.findMultiStopRoutes(
-            pack = pack,
-            origin = origin,
-            waypoints = activeWaypoints,
-            destination = destination,
-            destinationName = destinationName,
-            destinationAddress = destinationAddress,
-            hazards = regionalHazards,
-            avoidHazards = state.preferences.avoidHazards,
-            vehicleAvatar = state.preferences.vehicleAvatar
-        )
-
-        if (offlineRoutes.isNotEmpty()) {
-            applyComputedRoutes(
-                routes = offlineRoutes,
+        fun computeOfflineFallback(): List<com.example.map.ComputedRoute> {
+            val pack = if (state.activePack.isProceduralFallback &&
+                GeoMath.haversineMeters(origin, state.activePack.center) >= 1500.0
+            ) {
+                OfflineCityPackCatalog.buildProceduralPackAround(origin.lat, origin.lon)
+            } else {
+                state.activePack
+            }
+            val regionalHazards = state.hazards.filter { it.regionId == pack.regionId }
+            return OfflineRouter.findMultiStopRoutes(
+                pack = pack,
+                origin = origin,
+                waypoints = activeWaypoints,
                 destination = destination,
                 destinationName = destinationName,
-                activeWaypoints = activeWaypoints,
-                autoStart = autoStart,
-                speakStart = !osrmRoutingRepo.isNetworkAvailable()
+                destinationAddress = destinationAddress,
+                hazards = regionalHazards,
+                avoidHazards = state.preferences.avoidHazards,
+                vehicleAvatar = state.preferences.vehicleAvatar
             )
         }
 
-        // Upgrade seamlessly to real OpenStreetMap road routing (OSRM) whenever internet is available
-        routeCalcJob?.cancel()
+        if (!hasInternet) {
+            val offlineRoutes = computeOfflineFallback()
+            if (offlineRoutes.isNotEmpty()) {
+                val wasNavigating = state.navPhase == NavPhase.NAVIGATING
+                val shouldNavigate = autoStart || wasNavigating
+                val shouldSimulate = keepSimulationIfActive || (shouldNavigate && state.isSimulatingDrive)
+                applyComputedRoutes(
+                    routes = offlineRoutes,
+                    destination = destination,
+                    destinationName = destinationName,
+                    activeWaypoints = activeWaypoints,
+                    autoStart = shouldNavigate,
+                    speakStart = autoStart && !wasNavigating
+                )
+                if (shouldSimulate) {
+                    _uiState.update { it.copy(isSimulatingDrive = true) }
+                    runDriveSimulation(offlineRoutes.first())
+                }
+            } else {
+                showToast("Tujuan sangat dekat dari posisi Anda")
+            }
+            return
+        }
+
+        if (state.navPhase == NavPhase.IDLE || state.routeOptions.isEmpty()) {
+            showToast("Menghitung rute jalan OpenStreetMap...")
+        }
+
+        // Prioritize real OpenStreetMap road routing (OSRM primary + backup mirror) when online,
+        // and only fall back to offline vector graph if all online routers fail.
         routeCalcJob = viewModelScope.launch {
             val osrmRoutes = osrmRoutingRepo.findMultiStopRoutes(
                 origin = origin,
@@ -1746,22 +1757,30 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 destination = destination,
                 destinationName = destinationName,
                 destinationAddress = destinationAddress,
-                hazards = state.hazards,
-                vehicleAvatar = state.preferences.vehicleAvatar
+                hazards = _uiState.value.hazards,
+                vehicleAvatar = _uiState.value.preferences.vehicleAvatar
             )
-            if (osrmRoutes.isNotEmpty()) {
-                val currentPhase = _uiState.value.navPhase
-                if (autoStart || currentPhase != NavPhase.NAVIGATING) {
-                    applyComputedRoutes(
-                        routes = osrmRoutes,
-                        destination = destination,
-                        destinationName = destinationName,
-                        activeWaypoints = activeWaypoints,
-                        autoStart = autoStart,
-                        speakStart = true
-                    )
+            if (requestId != activeRouteRequestId) return@launch
+
+            val resolvedRoutes = osrmRoutes.ifEmpty { computeOfflineFallback() }
+            if (resolvedRoutes.isNotEmpty()) {
+                val latestState = _uiState.value
+                val wasNavigating = latestState.navPhase == NavPhase.NAVIGATING
+                val shouldNavigate = autoStart || wasNavigating
+                val shouldSimulate = keepSimulationIfActive || (shouldNavigate && latestState.isSimulatingDrive)
+                applyComputedRoutes(
+                    routes = resolvedRoutes,
+                    destination = destination,
+                    destinationName = destinationName,
+                    activeWaypoints = activeWaypoints,
+                    autoStart = shouldNavigate,
+                    speakStart = autoStart && !wasNavigating
+                )
+                if (shouldSimulate) {
+                    _uiState.update { it.copy(isSimulatingDrive = true) }
+                    runDriveSimulation(resolvedRoutes.first())
                 }
-            } else if (offlineRoutes.isEmpty()) {
+            } else {
                 showToast("Tujuan sangat dekat dari posisi Anda")
             }
         }
@@ -1825,7 +1844,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 remainingDurationSeconds = primary.estimatedDurationSeconds,
                 routeProgress = 0f,
                 vehicleBearingDeg = initialBearing,
-                isFollowingVehicle = true,
+                isFollowingVehicle = autoStart,
                 isManualBearing = false,
                 isRouteOverview = false,
                 isManualZoomOverride = false,
@@ -1835,7 +1854,12 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     bearingDeg = if (autoStart) initialBearing else 0f,
                     zoom = if (autoStart) startChaseZoom else 0.72f,
                     pitchDeg = if (autoStart) 58f else if (use3DChase) 36f else 0f,
-                    anchorYFraction = if (autoStart) 0.72f else 0.50f
+                    anchorYFraction = if (autoStart) 0.72f else 0.50f,
+                    focusNonce = if (it.navPhase != NavPhase.NAVIGATING || autoStart) {
+                        it.camera.focusNonce + 1L
+                    } else {
+                        it.camera.focusNonce
+                    }
                 )
             )
         }
@@ -1903,6 +1927,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { prefsRepo.set3DMode(true) }
         }
 
+        lastRerouteAttemptMs = 0L
         tripStartTimeMs = System.currentTimeMillis()
         _uiState.update {
             it.copy(
@@ -1923,7 +1948,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     bearingDeg = startBearing,
                     pitchDeg = 58f,
                     zoom = chaseZoom,
-                    anchorYFraction = 0.72f
+                    anchorYFraction = 0.72f,
+                    focusNonce = it.camera.focusNonce + 1L
                 )
             )
         }
@@ -2124,6 +2150,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopNavigation() {
+        activeRouteRequestId++
+        routeCalcJob?.cancel()
+        lastRerouteAttemptMs = 0L
         simJob?.cancel()
         cameraModeAnimJob?.cancel()
         _uiState.update { state ->
@@ -2151,7 +2180,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     zoom = 1.05f,
                     pitchDeg = if (state.preferences.is3DMode) 54f else 0f,
                     bearingDeg = if (state.preferences.is3DMode) state.vehicleBearingDeg else 0f,
-                    anchorYFraction = if (state.preferences.is3DMode) 0.68f else 0.50f
+                    anchorYFraction = if (state.preferences.is3DMode) 0.68f else 0.50f,
+                    focusNonce = state.camera.focusNonce + 1L
                 )
             )
         }
@@ -2239,6 +2269,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun activateOfflineRegion(regionId: String) {
+        activeRouteRequestId++
+        routeCalcJob?.cancel()
+        lastRerouteAttemptMs = 0L
         simJob?.cancel()
         viewModelScope.launch {
             db.offlineRegionDao().setActiveRegion(regionId)
@@ -2322,22 +2355,6 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         return bestName to bestLimit
     }
 
-    private fun computeForwardChaseTarget(
-        vehiclePos: LatLon,
-        bearingDeg: Float,
-        zoom: Float,
-        is3D: Boolean,
-        isNavigating: Boolean
-    ): LatLon {
-        if (!is3D) return vehiclePos
-        val forwardM = if (isNavigating) {
-            (98.0 / zoom.coerceIn(0.8f, 2.2f)).coerceIn(45.0, 110.0)
-        } else {
-            28.0
-        }
-        return GeoMath.offsetByBearing(vehiclePos, bearingDeg, forwardM)
-    }
-
     private fun showToast(message: String) {
         lastToastJob?.cancel()
         _uiState.update { it.copy(toastMessage = message) }
@@ -2351,4 +2368,83 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         voiceManager.shutdown()
     }
+}
+
+internal fun computeForwardChaseTarget(
+    vehiclePos: LatLon,
+    bearingDeg: Float,
+    zoom: Float,
+    is3D: Boolean,
+    isNavigating: Boolean
+): LatLon {
+    if (!is3D) return vehiclePos
+    val forwardM = if (isNavigating) {
+        (102.0 / zoom.coerceIn(0.8f, 2.4f)).coerceIn(45.0, 110.0)
+    } else {
+        (96.0 / zoom.coerceIn(0.8f, 2.4f)).coerceIn(38.0, 82.0)
+    }
+    return GeoMath.offsetByBearing(vehiclePos, bearingDeg, forwardM)
+}
+
+internal fun computeRecenterCameraState(
+    vehiclePosition: LatLon,
+    vehicleBearingDeg: Float,
+    speedKmh: Int,
+    navPhase: NavPhase,
+    is3DMode: Boolean,
+    isAutoZoomEnabled: Boolean,
+    distanceToNextTurnMeters: Double,
+    selectedRoute: ComputedRoute?,
+    activeStepIndex: Int,
+    nextManeuver: ManeuverType?,
+    currentFocusNonce: Long
+): MapCamera3D {
+    val isNavigating = navPhase == NavPhase.NAVIGATING
+    val routeLookahead = if (selectedRoute != null) {
+        val segIdx = if (isNavigating) activeStepIndex else 0
+        GeoMath.computePolylineLookaheadBearing(selectedRoute.polyline, segIdx, 0.0, 28.0)
+    } else null
+
+    val targetHeading = if (speedKmh <= 6 && routeLookahead != null) {
+        routeLookahead
+    } else {
+        vehicleBearingDeg
+    }
+
+    val targetBearing = if (is3DMode) GeoMath.normalizeAngle(targetHeading) else 0f
+    val targetPitch = if (is3DMode) {
+        if (isNavigating) 58f else 56f
+    } else 0f
+    val targetAnchor = if (is3DMode) {
+        if (isNavigating) 0.72f else 0.68f
+    } else 0.50f
+
+    // Google Maps-style street-level focus zoom when pressing Pusatkan
+    val targetZoom = when {
+        isNavigating && isAutoZoomEnabled -> GeoMath.computeNavigationAutoZoom(
+            speedKmh = speedKmh.coerceAtLeast(35),
+            distanceToTurnMeters = distanceToNextTurnMeters,
+            nextManeuver = nextManeuver
+        ).coerceAtLeast(1.62f)
+        isNavigating -> 1.72f
+        else -> 1.75f
+    }
+
+    val chaseTarget = computeForwardChaseTarget(
+        vehiclePos = vehiclePosition,
+        bearingDeg = targetBearing,
+        zoom = targetZoom,
+        is3D = is3DMode,
+        isNavigating = isNavigating
+    )
+
+    return MapCamera3D(
+        centerLat = chaseTarget.lat,
+        centerLon = chaseTarget.lon,
+        bearingDeg = targetBearing,
+        pitchDeg = targetPitch,
+        zoom = targetZoom,
+        anchorYFraction = targetAnchor,
+        focusNonce = currentFocusNonce + 1L
+    )
 }

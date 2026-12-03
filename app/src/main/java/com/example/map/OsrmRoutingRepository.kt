@@ -75,17 +75,81 @@ private interface OsrmApiService {
     ): OsrmRouteResponse
 }
 
+internal data class OsrmRawNode(
+    val point: LatLon,
+    val step: OsrmStepDto,
+    val isStepStart: Boolean
+)
+
+internal fun buildDedupedOsrmRouteNodes(
+    legs: List<OsrmLegDto>,
+    minSpacingMeters: Double = 1.5
+): List<OsrmRawNode> {
+    val rawNodes = mutableListOf<OsrmRawNode>()
+
+    fun pushNode(pt: LatLon, step: OsrmStepDto, isStepStart: Boolean) {
+        val last = rawNodes.lastOrNull()
+        if (last == null || GeoMath.haversineMeters(last.point, pt) >= minSpacingMeters) {
+            rawNodes.add(OsrmRawNode(pt, step, isStepStart))
+        } else if (isStepStart && rawNodes.size > 1) {
+            // Replace the previous step's terminal vertex with this step's maneuver vertex
+            // so turns land directly on the intersection without creating a 0m duplicate segment.
+            rawNodes[rawNodes.lastIndex] = OsrmRawNode(last.point, step, isStepStart = true)
+        }
+    }
+
+    legs.forEach { leg ->
+        leg.steps.forEach { step ->
+            val coords = step.geometry?.coordinates.orEmpty()
+            if (coords.isEmpty()) {
+                val loc = step.maneuver.location
+                if (loc.size >= 2) {
+                    pushNode(LatLon(loc[1], loc[0]), step, isStepStart = true)
+                }
+            } else {
+                coords.forEachIndexed { cIdx, pair ->
+                    if (pair.size >= 2) {
+                        val pt = LatLon(pair[1], pair[0])
+                        pushNode(pt, step, isStepStart = cIdx == 0)
+                    }
+                }
+            }
+        }
+    }
+    return rawNodes
+}
+
 class OsrmRoutingRepository(private val context: Context) {
 
-    private val api: OsrmApiService by lazy {
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
+    private val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", "VeloWay-Android/1.0")
+                    .header("Accept", "application/json")
+                    .build()
+                chain.proceed(req)
+            }
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .build()
-        val moshi = Moshi.Builder().build()
+    }
+
+    private val moshi: Moshi by lazy { Moshi.Builder().build() }
+
+    private val primaryApi: OsrmApiService by lazy {
         Retrofit.Builder()
             .baseUrl("https://router.project-osrm.org/")
-            .client(okHttp)
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(OsrmApiService::class.java)
+    }
+
+    private val backupApi: OsrmApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl("https://routing.openstreetmap.de/routed-car/")
+            .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(OsrmApiService::class.java)
@@ -118,19 +182,25 @@ class OsrmRoutingRepository(private val context: Context) {
         val coordsParam = allStops.joinToString(";") { pt ->
             String.format(Locale.US, "%.6f,%.6f", pt.lon, pt.lat)
         }
+        val requestAlternatives = waypoints.isEmpty()
 
-        // Public OSRM car/driving profile gives the most reliable road geometry in Indonesia
-        val response = runCatching {
-            api.getRoutes(
+        // Try primary OSRM router, then fall back automatically to FOSSGIS OSM OSRM mirror
+        val primaryResp = runCatching {
+            primaryApi.getRoutes(
                 profile = "driving",
                 coordinates = coordsParam,
-                alternatives = waypoints.isEmpty()
+                alternatives = requestAlternatives
             )
-        }.getOrNull() ?: return@withContext emptyList()
+        }.getOrNull()?.takeIf { it.code.equals("Ok", ignoreCase = true) && it.routes.isNotEmpty() }
 
-        if (!response.code.equals("Ok", ignoreCase = true) || response.routes.isEmpty()) {
-            return@withContext emptyList()
-        }
+        val response = primaryResp ?: runCatching {
+            backupApi.getRoutes(
+                profile = "driving",
+                coordinates = coordsParam,
+                alternatives = requestAlternatives
+            )
+        }.getOrNull()?.takeIf { it.code.equals("Ok", ignoreCase = true) && it.routes.isNotEmpty() }
+            ?: return@withContext emptyList()
 
         response.routes.take(2).mapIndexedNotNull { idx, dto ->
             convertOsrmRoute(
@@ -154,31 +224,8 @@ class OsrmRoutingRepository(private val context: Context) {
         hazards: List<HazardReportEntity>,
         vehicleAvatar: VehicleAvatar
     ): ComputedRoute? {
-        val rawNodes = mutableListOf<Triple<LatLon, OsrmStepDto, Boolean>>()
         val legs = dto.legs
-
-        legs.forEach { leg ->
-            leg.steps.forEach { step ->
-                val coords = step.geometry?.coordinates.orEmpty()
-                if (coords.isEmpty()) {
-                    val loc = step.maneuver.location
-                    if (loc.size >= 2) {
-                        rawNodes.add(Triple(LatLon(loc[1], loc[0]), step, true))
-                    }
-                } else {
-                    coords.forEachIndexed { cIdx, pair ->
-                        if (pair.size >= 2) {
-                            val pt = LatLon(pair[1], pair[0])
-                            val last = rawNodes.lastOrNull()?.first
-                            val tooClose = last != null && GeoMath.haversineMeters(last, pt) < 1.5
-                            if (!tooClose || cIdx == 0) {
-                                rawNodes.add(Triple(pt, step, cIdx == 0))
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        val rawNodes = buildDedupedOsrmRouteNodes(legs)
 
         if (rawNodes.size < 2) {
             val fallbackCoords = dto.geometry?.coordinates.orEmpty()
@@ -218,7 +265,7 @@ class OsrmRoutingRepository(private val context: Context) {
             )
         }
 
-        val polyline = rawNodes.map { it.first }
+        val polyline = rawNodes.map { it.point }
         val steps = rawNodes.mapIndexed { i, (pt, osrmStep, isStepStart) ->
             val distNext = if (i < polyline.lastIndex) {
                 GeoMath.haversineMeters(pt, polyline[i + 1])
