@@ -85,9 +85,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -1557,28 +1559,21 @@ fun VehiclePickerSheetOverlay(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(50.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(accent.copy(alpha = 0.2f), RoundedCornerShape(14.dp)),
+                                    .background(accent.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (avatar == VehicleAvatar.BUS) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.bus_marker_top),
-                                        contentDescription = avatar.title,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .graphicsLayer { rotationZ = 35f }
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = vehicleAvatarIcon(avatar),
-                                        contentDescription = avatar.title,
-                                        tint = accent,
-                                        modifier = Modifier.size(26.dp)
-                                    )
+                                val context = LocalContext.current
+                                val previewBitmap = remember(avatar) {
+                                    createVehicleBitmap(context, avatar).asImageBitmap()
                                 }
+                                Image(
+                                    bitmap = previewBitmap,
+                                    contentDescription = avatar.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(44.dp)
+                                )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

@@ -121,7 +121,7 @@ class LiveLocationTracker(private val context: Context) {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        sensorManager.registerListener(listener, rotSensor, SensorManager.SENSOR_DELAY_UI)
+        sensorManager.registerListener(listener, rotSensor, SensorManager.SENSOR_DELAY_NORMAL)
 
         awaitClose {
             sensorManager.unregisterListener(listener)

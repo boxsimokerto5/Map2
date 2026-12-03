@@ -259,4 +259,38 @@ class NavigationFeaturesTest {
         )
         assertTrue("Expected MapLibre zoom in 15.8..16.8 for 3D buildings + chase view", toMapLibreZoom(cityChaseZoom) in 15.8..16.8)
     }
+
+    @Test
+    fun hostedFontStackResolution_avoidsUnhostedOpenSansDefault() {
+        val sampleOpenFreeMapStyle = """
+            {
+              "version": 8,
+              "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+              "layers": [
+                {"id": "place_city", "type": "symbol", "layout": {"text-font": ["Noto Sans Bold"]}},
+                {"id": "road_label", "type": "symbol", "layout": {"text-font": ["Noto Sans Regular"]}}
+              ]
+            }
+        """.trimIndent()
+
+        val extracted = com.example.ui.resolveHostedFontStack(sampleOpenFreeMapStyle)
+        assertEquals(listOf("Noto Sans Regular"), extracted.toList())
+
+        val fallback = com.example.ui.resolveHostedFontStack(null)
+        assertEquals(listOf("Noto Sans Regular"), fallback.toList())
+        assertTrue(fallback.none { it.contains("Open Sans") || it.contains("Arial Unicode") })
+    }
+
+    @Test
+    fun vehicleBitmapScaling_preservesExactAspectRatioForBus() {
+        val (w, h) = com.example.ui.computeProportionalDrawSize(
+            srcWidth = 120,
+            srcHeight = 360,
+            maxWidthPx = 76f,
+            maxHeightPx = 216f
+        )
+        assertEquals(72, w)
+        assertEquals(216, h)
+        assertEquals(3.0, h.toDouble() / w.toDouble(), 0.02)
+    }
 }

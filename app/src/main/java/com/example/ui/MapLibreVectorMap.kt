@@ -96,6 +96,35 @@ internal fun fromMapLibreZoom(mlZoom: Double): Float {
     return 2.0.pow(mlZoom - 15.55).toFloat().coerceIn(0.18f, 4.2f)
 }
 
+private val TEXT_FONT_ARRAY_REGEX = Regex(""""text-font"\s*:\s*\[([^\]]+)]""")
+private val QUOTED_STRING_REGEX = Regex(""""([^"]+)"""")
+
+internal fun resolveHostedFontStack(styleJson: String?): Array<String> {
+    if (!styleJson.isNullOrBlank()) {
+        val candidates = TEXT_FONT_ARRAY_REGEX.findAll(styleJson).mapNotNull { match ->
+            val fonts = QUOTED_STRING_REGEX.findAll(match.groupValues[1])
+                .map { it.groupValues[1].trim() }
+                .filter {
+                    it.isNotEmpty() &&
+                        !it.contains("Open Sans", ignoreCase = true) &&
+                        !it.contains("Arial Unicode", ignoreCase = true)
+                }
+                .toList()
+            fonts.takeIf { it.isNotEmpty() }
+        }.toList()
+
+        val preferred = candidates.firstOrNull { stack ->
+            stack.any { it.contains("Regular", ignoreCase = true) || it.contains("Medium", ignoreCase = true) }
+        } ?: candidates.firstOrNull()
+
+        if (preferred != null) {
+            return preferred.toTypedArray()
+        }
+    }
+    // OpenFreeMap (liberty & dark) hosts Noto Sans glyph PBFs rather than MapLibre's default Open Sans stack.
+    return arrayOf("Noto Sans Regular")
+}
+
 @Composable
 fun MapLibreVectorMap(
     pack: OfflineCityVectorPack,
@@ -288,7 +317,7 @@ fun MapLibreVectorMap(
             val curLon = current.target?.longitude ?: 0.0
             val distM = GeoMath.haversineMeters(LatLon(curLat, curLon), LatLon(cam.centerLat, cam.centerLon))
 
-            val needsUpdate = distM > 0.6 ||
+            val needsUpdate = distM > 0.12 ||
                 abs(current.zoom - targetZoom) > 0.008 ||
                 abs(GeoMath.shortestAngleDelta(current.bearing.toFloat(), targetBearing.toFloat())) > 0.35f ||
                 abs(current.tilt - targetTilt) > 0.35
@@ -478,6 +507,12 @@ private fun setupVeloWayStyle(
 ) {
     registerVeloWayIcons(context, style)
 
+    val hostedFontStack = if (isFallbackStyle) {
+        null
+    } else {
+        resolveHostedFontStack(runCatching { style.json }.getOrNull())
+    }
+
     if (isFallbackStyle) {
         style.addSource(GeoJsonSource(SRC_OFFLINE_ZONES))
         style.addSource(GeoJsonSource(SRC_OFFLINE_ROADS))
@@ -508,18 +543,6 @@ private fun setupVeloWayStyle(
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                     PropertyFactory.lineColor(Expression.get("color")),
                     PropertyFactory.lineWidth(Expression.get("width"))
-                )
-            }
-        )
-        style.addLayer(
-            SymbolLayer(LYR_OFFLINE_ROAD_LABELS, SRC_OFFLINE_ROADS).apply {
-                setProperties(
-                    PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-                    PropertyFactory.textField(Expression.get("name")),
-                    PropertyFactory.textSize(11f),
-                    PropertyFactory.textColor(if (nightMode) "#E2E8F0" else "#1E293B"),
-                    PropertyFactory.textHaloColor(if (nightMode) "#0A101B" else "#FFFFFF"),
-                    PropertyFactory.textHaloWidth(1.5f)
                 )
             }
         )
@@ -636,15 +659,20 @@ private fun setupVeloWayStyle(
                     )
                 ),
                 PropertyFactory.iconAllowOverlap(true),
-                PropertyFactory.iconIgnorePlacement(true),
-                PropertyFactory.textField(Expression.get("name")),
-                PropertyFactory.textSize(11f),
-                PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
-                PropertyFactory.textColor(if (nightMode) "#F8FAFC" else "#0F172A"),
-                PropertyFactory.textHaloColor(if (nightMode) "#090D16" else "#FFFFFF"),
-                PropertyFactory.textHaloWidth(1.5f),
-                PropertyFactory.textOptional(true)
+                PropertyFactory.iconIgnorePlacement(true)
             )
+            if (hostedFontStack != null) {
+                setProperties(
+                    PropertyFactory.textField(Expression.get("name")),
+                    PropertyFactory.textFont(hostedFontStack),
+                    PropertyFactory.textSize(11f),
+                    PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
+                    PropertyFactory.textColor(if (nightMode) "#F8FAFC" else "#0F172A"),
+                    PropertyFactory.textHaloColor(if (nightMode) "#090D16" else "#FFFFFF"),
+                    PropertyFactory.textHaloWidth(1.5f),
+                    PropertyFactory.textOptional(true)
+                )
+            }
         }
     )
 
@@ -654,15 +682,20 @@ private fun setupVeloWayStyle(
                 PropertyFactory.iconImage(Expression.get("icon")),
                 PropertyFactory.iconSize(0.84f),
                 PropertyFactory.iconAllowOverlap(true),
-                PropertyFactory.iconIgnorePlacement(true),
-                PropertyFactory.textField(Expression.get("title")),
-                PropertyFactory.textSize(10.5f),
-                PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
-                PropertyFactory.textColor("#FCA5A5"),
-                PropertyFactory.textHaloColor("#090D16"),
-                PropertyFactory.textHaloWidth(1.5f),
-                PropertyFactory.textOptional(true)
+                PropertyFactory.iconIgnorePlacement(true)
             )
+            if (hostedFontStack != null) {
+                setProperties(
+                    PropertyFactory.textField(Expression.get("title")),
+                    PropertyFactory.textFont(hostedFontStack),
+                    PropertyFactory.textSize(10.5f),
+                    PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
+                    PropertyFactory.textColor("#FCA5A5"),
+                    PropertyFactory.textHaloColor("#090D16"),
+                    PropertyFactory.textHaloWidth(1.5f),
+                    PropertyFactory.textOptional(true)
+                )
+            }
         }
     )
 
@@ -671,12 +704,17 @@ private fun setupVeloWayStyle(
             setProperties(
                 PropertyFactory.iconImage(MapLibreIconIds.WAYPOINT),
                 PropertyFactory.iconSize(0.85f),
-                PropertyFactory.iconAllowOverlap(true),
-                PropertyFactory.textField(Expression.get("order")),
-                PropertyFactory.textSize(12f),
-                PropertyFactory.textColor("#FFFFFF"),
-                PropertyFactory.textAllowOverlap(true)
+                PropertyFactory.iconAllowOverlap(true)
             )
+            if (hostedFontStack != null) {
+                setProperties(
+                    PropertyFactory.textField(Expression.get("order")),
+                    PropertyFactory.textFont(hostedFontStack),
+                    PropertyFactory.textSize(12f),
+                    PropertyFactory.textColor("#FFFFFF"),
+                    PropertyFactory.textAllowOverlap(true)
+                )
+            }
         }
     )
 
@@ -700,9 +738,9 @@ private fun setupVeloWayStyle(
                     Expression.interpolate(
                         Expression.linear(),
                         Expression.zoom(),
-                        Expression.stop(13.5, 0.72f),
-                        Expression.stop(16.0, 0.86f),
-                        Expression.stop(18.0, 0.96f)
+                        Expression.stop(13.5, 0.56f),
+                        Expression.stop(16.0, 0.68f),
+                        Expression.stop(18.0, 0.78f)
                     )
                 ),
                 PropertyFactory.iconRotate(Expression.get("bearing")),

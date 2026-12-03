@@ -325,6 +325,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     state.vehicleBearingDeg
                 }
 
+                val isNavigatingRealGps = _uiState.value.navPhase == NavPhase.NAVIGATING
+
                 _uiState.update { current ->
                     val chaseBearing = if (current.isManualBearing) {
                         current.camera.bearingDeg
@@ -333,13 +335,22 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         0f
                     }
-                    val chaseTarget = computeForwardChaseTarget(
-                        vehiclePos = gpsLatLon,
-                        bearingDeg = chaseBearing,
-                        zoom = current.camera.zoom,
-                        is3D = current.preferences.is3DMode,
-                        isNavigating = current.navPhase == NavPhase.NAVIGATING
-                    )
+                    val updatedCamera = if (!isNavigatingRealGps && current.isFollowingVehicle && !current.isRouteOverview) {
+                        val chaseTarget = computeForwardChaseTarget(
+                            vehiclePos = gpsLatLon,
+                            bearingDeg = chaseBearing,
+                            zoom = current.camera.zoom,
+                            is3D = current.preferences.is3DMode,
+                            isNavigating = false
+                        )
+                        current.camera.copy(
+                            centerLat = chaseTarget.lat,
+                            centerLon = chaseTarget.lon,
+                            bearingDeg = chaseBearing
+                        )
+                    } else {
+                        current.camera
+                    }
                     current.copy(
                         activePack = resolvedPack,
                         vehiclePosition = gpsLatLon,
@@ -349,17 +360,11 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         hasRealGpsFix = true,
                         currentRoadName = roadName,
                         speedLimitKmh = speedLimit,
-                        camera = if (current.isFollowingVehicle && !current.isRouteOverview) {
-                            current.camera.copy(
-                                centerLat = chaseTarget.lat,
-                                centerLon = chaseTarget.lon,
-                                bearingDeg = chaseBearing
-                            )
-                        } else current.camera
+                        camera = updatedCamera
                     )
                 }
 
-                if (_uiState.value.navPhase == NavPhase.NAVIGATING) {
+                if (isNavigatingRealGps) {
                     evaluateRealGpsNavigationProgress(gpsLatLon)
                 } else {
                     checkHazardProximity(gpsLatLon)
@@ -373,23 +378,37 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 val state = _uiState.value
                 if (!state.isSimulatingDrive && state.speedKmh <= 4 && state.navPhase != NavPhase.NAVIGATING) {
                     _uiState.update { current ->
-                        val smoothed = GeoMath.lerpAngle(current.vehicleBearingDeg, azimuth, 0.14f)
-                        val chaseTarget = computeForwardChaseTarget(
-                            vehiclePos = current.vehiclePosition,
-                            bearingDeg = smoothed,
-                            zoom = current.camera.zoom,
-                            is3D = current.preferences.is3DMode,
-                            isNavigating = false
-                        )
+                        val vehDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(current.vehicleBearingDeg, azimuth))
+                        val nextVehicleBearing = if (vehDelta >= 2.5f) {
+                            GeoMath.lerpAngle(current.vehicleBearingDeg, azimuth, 0.10f)
+                        } else {
+                            current.vehicleBearingDeg
+                        }
+                        val camDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(current.camera.bearingDeg, nextVehicleBearing))
+                        val nextCamBearing = if (camDelta >= 5.0f) {
+                            GeoMath.lerpAngle(current.camera.bearingDeg, nextVehicleBearing, 0.08f)
+                        } else {
+                            current.camera.bearingDeg
+                        }
+                        val cameraChanged = nextCamBearing != current.camera.bearingDeg
                         current.copy(
-                            vehicleBearingDeg = smoothed,
-                            camera = if (current.isFollowingVehicle && current.preferences.is3DMode && !current.isManualBearing) {
+                            vehicleBearingDeg = nextVehicleBearing,
+                            camera = if (cameraChanged && current.isFollowingVehicle && current.preferences.is3DMode && !current.isManualBearing) {
+                                val chaseTarget = computeForwardChaseTarget(
+                                    vehiclePos = current.vehiclePosition,
+                                    bearingDeg = nextCamBearing,
+                                    zoom = current.camera.zoom,
+                                    is3D = true,
+                                    isNavigating = false
+                                )
                                 current.camera.copy(
                                     centerLat = chaseTarget.lat,
                                     centerLon = chaseTarget.lon,
-                                    bearingDeg = smoothed
+                                    bearingDeg = nextCamBearing
                                 )
-                            } else current.camera
+                            } else {
+                                current.camera
+                            }
                         )
                     }
                 }
@@ -757,13 +776,13 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 camera = current.camera.copy(
                     centerLat = chaseTarget.lat,
                     centerLon = chaseTarget.lon,
+                    bearingDeg = targetBearing,
                     pitchDeg = targetPitch,
                     anchorYFraction = targetAnchor,
                     zoom = targetZoom
                 )
             )
         }
-        animateBearingTo(targetBearing)
     }
 
     fun focusCameraOnStep(step: RouteStep) {
