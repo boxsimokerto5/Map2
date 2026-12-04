@@ -157,7 +157,6 @@ data class NominatimPlaceDto(
 private interface NominatimApiService {
     @GET("search")
     suspend fun searchAddresses(
-        @Header("User-Agent") userAgent: String = "VeloWayIndonesiaNav/1.0",
         @Query("q") query: String,
         @Query("format") format: String = "jsonv2",
         @Query("addressdetails") addressDetails: Int = 1,
@@ -171,14 +170,30 @@ private interface NominatimApiService {
 
 class HybridAddressSearchRepository(private val context: Context) {
 
+    private val rateLimiter = RequestRateLimiter(MapServiceEndpoints.NOMINATIM_MIN_INTERVAL_MS)
+    private val addressCache = object : LinkedHashMap<String, Pair<Long, List<HybridSearchResult>>>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<HybridSearchResult>>>?): Boolean = size > 24
+    }
+    private val alongRouteCache = object : LinkedHashMap<String, Pair<Long, List<OfflinePoi>>>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<OfflinePoi>>>?): Boolean = size > 12
+    }
+
     private val api: NominatimApiService by lazy {
         val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", MapServiceEndpoints.USER_AGENT)
+                    .header("Accept", "application/json")
+                    .header("Accept-Language", "id")
+                    .build()
+                chain.proceed(req)
+            }
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(7, TimeUnit.SECONDS)
             .build()
         val moshi = Moshi.Builder().build()
         Retrofit.Builder()
-            .baseUrl("https://nominatim.openstreetmap.org/")
+            .baseUrl(MapServiceEndpoints.GEOCODER_BASE_URL)
             .client(okHttp)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
@@ -267,10 +282,19 @@ class HybridAddressSearchRepository(private val context: Context) {
         val normalizedQuery = trimmed
             .replace(Regex("""(?i)\bjl\.?\b"""), "Jalan")
             .replace(Regex("""(?i)\bgg\.?\b"""), "Gang")
+        val cacheKey = normalizedQuery.lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        synchronized(addressCache) {
+            val cached = addressCache[cacheKey]
+            if (cached != null && now - cached.first < 5 * 60_000L) {
+                return@withContext cached.second
+            }
+        }
 
         return@withContext try {
+            rateLimiter.awaitTurn()
             val dtos = api.searchAddresses(query = normalizedQuery)
-            dtos.mapNotNull { dto ->
+            val mapped = dtos.mapNotNull { dto ->
                 val lat = dto.lat.toDoubleOrNull() ?: return@mapNotNull null
                 val lon = dto.lon.toDoubleOrNull() ?: return@mapNotNull null
                 val (title, subtitle) = formatNominatimPlace(dto, parsed.houseNumber)
@@ -285,6 +309,12 @@ class HybridAddressSearchRepository(private val context: Context) {
                     source = SearchResultSource.ONLINE_ADDRESS
                 )
             }
+            if (mapped.isNotEmpty()) {
+                synchronized(addressCache) {
+                    addressCache[cacheKey] = System.currentTimeMillis() to mapped
+                }
+            }
+            mapped
         } catch (_: Exception) {
             emptyList()
         }
@@ -337,13 +367,24 @@ class HybridAddressSearchRepository(private val context: Context) {
         val viewbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", minLon, maxLat, maxLon, minLat)
 
         val collected = mutableListOf<OfflinePoi>()
+        val now = System.currentTimeMillis()
         for (keyword in category.searchKeywords) {
             val mappedCategory = when {
                 keyword.contains("SPBU", ignoreCase = true) -> PoiCategory.FUEL
                 keyword.contains("Masjid", ignoreCase = true) -> PoiCategory.MOSQUE
                 else -> PoiCategory.FOOD
             }
+            val cacheKey = "${keyword}|$viewbox"
+            val cachedPois = synchronized(alongRouteCache) {
+                alongRouteCache[cacheKey]?.takeIf { now - it.first < 3 * 60_000L }?.second
+            }
+            if (cachedPois != null) {
+                collected += cachedPois
+                continue
+            }
+
             val places = runCatching {
+                rateLimiter.awaitTurn()
                 api.searchAddresses(
                     query = keyword,
                     limit = 6,
@@ -352,11 +393,11 @@ class HybridAddressSearchRepository(private val context: Context) {
                 )
             }.getOrDefault(emptyList())
 
-            places.forEach { dto ->
-                val lat = dto.lat.toDoubleOrNull() ?: return@forEach
-                val lon = dto.lon.toDoubleOrNull() ?: return@forEach
+            val mappedPois = places.mapNotNull { dto ->
+                val lat = dto.lat.toDoubleOrNull() ?: return@mapNotNull null
+                val lon = dto.lon.toDoubleOrNull() ?: return@mapNotNull null
                 val (title, subtitle) = formatNominatimPlace(dto, requestedHouseNumber = null)
-                collected += OfflinePoi(
+                OfflinePoi(
                     id = "osm_along_${mappedCategory.name}_${dto.placeId}",
                     name = title,
                     category = mappedCategory,
@@ -366,6 +407,12 @@ class HybridAddressSearchRepository(private val context: Context) {
                     regionId = "online"
                 )
             }
+            if (mappedPois.isNotEmpty()) {
+                synchronized(alongRouteCache) {
+                    alongRouteCache[cacheKey] = System.currentTimeMillis() to mappedPois
+                }
+            }
+            collected += mappedPois
         }
 
         AlongRouteFinder.findAlongRoute(

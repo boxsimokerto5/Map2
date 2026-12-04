@@ -16,6 +16,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -198,9 +199,9 @@ class NavigationForegroundService : Service() {
         private const val REQ_TOGGLE_VOICE = 101
         private const val REQ_STOP_NAV = 102
 
-        private const val ACTION_START_OR_UPDATE = "com.example.action.NAV_START_OR_UPDATE"
-        private const val ACTION_STOP_NAVIGATION = "com.example.action.NAV_STOP"
-        private const val ACTION_TOGGLE_VOICE = "com.example.action.NAV_TOGGLE_VOICE"
+        private const val ACTION_START_OR_UPDATE = "${BuildConfig.APPLICATION_ID}.action.NAV_START_OR_UPDATE"
+        private const val ACTION_STOP_NAVIGATION = "${BuildConfig.APPLICATION_ID}.action.NAV_STOP"
+        private const val ACTION_TOGGLE_VOICE = "${BuildConfig.APPLICATION_ID}.action.NAV_TOGGLE_VOICE"
 
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_SUBTITLE = "extra_subtitle"

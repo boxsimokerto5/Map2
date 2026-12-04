@@ -1587,7 +1587,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 isOnlineSearchAvailable = netAvailable
             )
         }
-        scheduleHybridOnlineSearch(query, debounceMs = 380L)
+        scheduleHybridOnlineSearch(query, debounceMs = 750L)
     }
 
     fun triggerImmediateAddressSearch() {

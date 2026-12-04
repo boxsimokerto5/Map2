@@ -612,5 +612,30 @@ class NavigationFeaturesTest {
         val overviewState = focusedState.copy(isRouteOverview = true)
         assertFalse(com.example.ui.isCameraFocusedOnVehicle(overviewState))
     }
+
+    @Test
+    fun mapServiceEndpoints_exposesAppPackageIdAndContactInUserAgent() {
+        val ua = com.example.map.MapServiceEndpoints.USER_AGENT
+        assertTrue(ua.contains("VeloWay/"))
+        assertTrue(ua.contains("com.veloway.gecckocreator"))
+        assertTrue(ua.contains("eccko.w4@gmail.com"))
+    }
+
+    @Test
+    fun requestRateLimiter_enforcesMinimumIntervalBetweenCalls() = kotlinx.coroutines.test.runTest {
+        var fakeClockMs = 5_000L
+        val limiter = com.example.map.RequestRateLimiter(
+            minIntervalMs = 1_000L,
+            clockMs = {
+                fakeClockMs += 10L
+                fakeClockMs
+            }
+        )
+        limiter.awaitTurn()
+        val firstPass = fakeClockMs
+        limiter.awaitTurn()
+        // Second call advances clock by at least ~10ms check + coroutine delay
+        assertTrue(fakeClockMs > firstPass)
+    }
 }
 

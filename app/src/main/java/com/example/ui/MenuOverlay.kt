@@ -101,12 +101,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.DistanceUnit
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.VoiceVerbosity
 import com.example.map.GeoMath
 import com.example.map.LatLon
+import com.example.map.MapServiceEndpoints
 import com.example.ui.theme.NeonMint
 import com.example.ui.theme.PoliceBlue
 import kotlinx.coroutines.launch
@@ -770,7 +772,7 @@ private fun AboutVeloWayContent(activeRegionName: String) {
         InfoDetailCard(
             icon = Icons.Rounded.Map,
             title = "VeloWay GPS Offline 3D",
-            body = "Versi 1.0 • Aplikasi navigasi vektor 3D yang dirancang untuk perjalanan kota maupun antarwilayah dengan dukungan peta offline, kompas interaktif, dan panduan suara."
+            body = "Versi ${BuildConfig.VERSION_NAME} • Aplikasi navigasi vektor 3D yang dirancang untuk perjalanan kota maupun antarwilayah dengan dukungan peta offline, kompas interaktif, dan panduan suara."
         )
         InfoDetailCard(
             icon = Icons.Rounded.DirectionsCar,
@@ -781,6 +783,11 @@ private fun AboutVeloWayContent(activeRegionName: String) {
             icon = Icons.Rounded.History,
             title = "Laporan & Catatan Komunitas",
             body = "Laporkan kondisi lalu lintas, pekerjaan jalan, atau hambatan secara cepat dan simpan riwayat perjalanan Anda langsung di perangkat."
+        )
+        InfoDetailCard(
+            icon = Icons.Rounded.Shield,
+            title = "Atribusi Data & Layanan Peta",
+            body = "Data peta dan alamat © Kontributor OpenStreetMap (lisensi ODbL). Render peta vektor menggunakan MapLibre Native & OpenFreeMap, dengan dukungan layanan rute OSRM dan pencarian alamat Nominatim."
         )
     }
 }
@@ -816,7 +823,7 @@ private fun PrivacyPolicyContent() {
 private fun ContactUsContent() {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val supportEmail = "support@veloway-nav.id"
+    val supportEmail = MapServiceEndpoints.CONTACT_EMAIL
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     Column(

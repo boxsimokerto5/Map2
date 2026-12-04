@@ -135,11 +135,16 @@ internal fun buildDedupedOsrmRouteNodes(
 
 class OsrmRoutingRepository(private val context: Context) {
 
+    private val rateLimiter = RequestRateLimiter(MapServiceEndpoints.OSRM_MIN_INTERVAL_MS)
+    private val routeCache = object : LinkedHashMap<String, Pair<Long, List<ComputedRoute>>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<ComputedRoute>>>?): Boolean = size > 16
+    }
+
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val req = chain.request().newBuilder()
-                    .header("User-Agent", "VeloWay-Android/1.0")
+                    .header("User-Agent", MapServiceEndpoints.USER_AGENT)
                     .header("Accept", "application/json")
                     .build()
                 chain.proceed(req)
@@ -153,7 +158,7 @@ class OsrmRoutingRepository(private val context: Context) {
 
     private val primaryApi: OsrmApiService by lazy {
         Retrofit.Builder()
-            .baseUrl("https://router.project-osrm.org/")
+            .baseUrl(MapServiceEndpoints.ROUTING_PRIMARY_BASE_URL)
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
@@ -162,7 +167,7 @@ class OsrmRoutingRepository(private val context: Context) {
 
     private val backupApi: OsrmApiService by lazy {
         Retrofit.Builder()
-            .baseUrl("https://routing.openstreetmap.de/routed-car/")
+            .baseUrl(MapServiceEndpoints.ROUTING_BACKUP_BASE_URL)
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
@@ -199,8 +204,17 @@ class OsrmRoutingRepository(private val context: Context) {
         }
         val requestAlternatives = waypoints.isEmpty()
         val effectiveAvoidTolls = avoidTolls || vehicleAvatar == VehicleAvatar.MOTOR
+        val cacheKey = "$coordsParam|$effectiveAvoidTolls|${vehicleAvatar.name}"
+        val now = System.currentTimeMillis()
+        synchronized(routeCache) {
+            val cached = routeCache[cacheKey]
+            if (cached != null && now - cached.first < 90_000L) {
+                return@withContext cached.second
+            }
+        }
 
         suspend fun queryOsrmWithExclude(excludeParam: String?): OsrmRouteResponse? {
+            rateLimiter.awaitTurn()
             val primaryResp = runCatching {
                 primaryApi.getRoutes(
                     profile = "driving",
@@ -211,6 +225,7 @@ class OsrmRoutingRepository(private val context: Context) {
             }.getOrNull()?.takeIf { it.code.equals("Ok", ignoreCase = true) && it.routes.isNotEmpty() }
 
             return primaryResp ?: runCatching {
+                rateLimiter.awaitTurn()
                 backupApi.getRoutes(
                     profile = "driving",
                     coordinates = coordsParam,
@@ -241,11 +256,17 @@ class OsrmRoutingRepository(private val context: Context) {
             )
         }
 
-        if (effectiveAvoidTolls) {
+        val finalRoutes = if (effectiveAvoidTolls) {
             converted.sortedBy { it.usesTollRoad }.take(2)
         } else {
             converted.take(2)
         }
+        if (finalRoutes.isNotEmpty()) {
+            synchronized(routeCache) {
+                routeCache[cacheKey] = System.currentTimeMillis() to finalRoutes
+            }
+        }
+        finalRoutes
     }
 
     private fun convertOsrmRoute(

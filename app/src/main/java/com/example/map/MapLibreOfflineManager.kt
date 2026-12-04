@@ -17,8 +17,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 object MapLibreStyles {
-    const val DAY_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
-    const val NIGHT_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
+    const val DAY_STYLE_URL = MapServiceEndpoints.MAP_DAY_STYLE_URL
+    const val NIGHT_STYLE_URL = MapServiceEndpoints.MAP_NIGHT_STYLE_URL
 
     fun styleUrlFor(nightMode: Boolean): String =
         if (nightMode) NIGHT_STYLE_URL else DAY_STYLE_URL

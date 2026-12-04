@@ -152,7 +152,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val ACTION_PIP_TOGGLE_VOICE = "com.example.action.PIP_TOGGLE_VOICE"
+        const val ACTION_PIP_TOGGLE_VOICE = "${BuildConfig.APPLICATION_ID}.action.PIP_TOGGLE_VOICE"
         private const val REQ_PIP_VOICE = 301
     }
 }
