@@ -17,6 +17,9 @@ import com.example.location.NavigationForegroundService
 import com.example.location.NavigationServiceAction
 import com.example.location.NavigationServiceEvents
 import com.example.location.VoiceGuidanceManager
+import com.example.map.AlongRouteCandidate
+import com.example.map.AlongRouteCategory
+import com.example.map.AlongRouteFinder
 import com.example.map.ComputedRoute
 import com.example.map.GeoMath
 import com.example.map.HazardType
@@ -135,6 +138,10 @@ data class NavUiState(
     val hybridSearchResults: List<HybridSearchResult> = emptyList(),
     val isSearchingOnline: Boolean = false,
     val isOnlineSearchAvailable: Boolean = true,
+    val isAlongRouteSearch: Boolean = false,
+    val alongRouteCategory: AlongRouteCategory = AlongRouteCategory.ALL,
+    val alongRouteResults: List<AlongRouteCandidate> = emptyList(),
+    val isSearchingAlongRoute: Boolean = false,
     val savedPlaces: List<SavedPlaceEntity> = emptyList(),
     val recentSearches: List<RecentSearchEntity> = emptyList(),
     val hazards: List<HazardReportEntity> = emptyList(),
@@ -173,6 +180,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     private var compassJob: Job? = null
     private var simJob: Job? = null
     private var searchJob: Job? = null
+    private var alongRouteJob: Job? = null
     private var routeCalcJob: Job? = null
     private var lastToastJob: Job? = null
     private var bearingAnimJob: Job? = null
@@ -263,18 +271,20 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                             pitchDeg = if (isModeAnimating) {
                                 state.camera.pitchDeg
                             } else if (prefs.is3DMode) {
-                                when (state.navPhase) {
-                                    NavPhase.NAVIGATING -> if (state.isRouteOverview) 0f else 60f
-                                    NavPhase.ROUTE_PREVIEW -> 36f
+                                when {
+                                    state.activeInfoCard is MapPointInfoCard.MyLocation -> 42f
+                                    state.navPhase == NavPhase.NAVIGATING -> if (state.isRouteOverview) 0f else 60f
+                                    state.navPhase == NavPhase.ROUTE_PREVIEW -> 36f
                                     else -> 54f
                                 }
                             } else 0f,
                             anchorYFraction = if (isModeAnimating) {
                                 state.camera.anchorYFraction
                             } else if (prefs.is3DMode) {
-                                when (state.navPhase) {
-                                    NavPhase.NAVIGATING -> if (state.isRouteOverview) 0.50f else 0.72f
-                                    NavPhase.ROUTE_PREVIEW -> 0.50f
+                                when {
+                                    state.activeInfoCard is MapPointInfoCard.MyLocation -> 0.50f
+                                    state.navPhase == NavPhase.NAVIGATING -> if (state.isRouteOverview) 0.50f else 0.72f
+                                    state.navPhase == NavPhase.ROUTE_PREVIEW -> 0.50f
                                     else -> 0.68f
                                 }
                             } else 0.50f
@@ -358,16 +368,21 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         0f
                     }
                     val updatedCamera = if (!isNavigatingRealGps && current.isFollowingVehicle && !current.isRouteOverview) {
-                        val chaseTarget = computeForwardChaseTarget(
-                            vehiclePos = gpsLatLon,
-                            bearingDeg = chaseBearing,
-                            zoom = current.camera.zoom,
-                            is3D = current.preferences.is3DMode,
-                            isNavigating = false
-                        )
+                        val isMyLocationCardOpen = current.activeInfoCard is MapPointInfoCard.MyLocation
+                        val target = if (isMyLocationCardOpen) {
+                            gpsLatLon
+                        } else {
+                            computeForwardChaseTarget(
+                                vehiclePos = gpsLatLon,
+                                bearingDeg = chaseBearing,
+                                zoom = current.camera.zoom,
+                                is3D = current.preferences.is3DMode,
+                                isNavigating = false
+                            )
+                        }
                         current.camera.copy(
-                            centerLat = chaseTarget.lat,
-                            centerLon = chaseTarget.lon,
+                            centerLat = target.lat,
+                            centerLon = target.lon,
                             bearingDeg = chaseBearing
                         )
                     } else {
@@ -416,16 +431,21 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                         current.copy(
                             vehicleBearingDeg = nextVehicleBearing,
                             camera = if (cameraChanged && current.isFollowingVehicle && current.preferences.is3DMode && !current.isManualBearing) {
-                                val chaseTarget = computeForwardChaseTarget(
-                                    vehiclePos = current.vehiclePosition,
-                                    bearingDeg = nextCamBearing,
-                                    zoom = current.camera.zoom,
-                                    is3D = true,
-                                    isNavigating = false
-                                )
+                                val isMyLocationCardOpen = current.activeInfoCard is MapPointInfoCard.MyLocation
+                                val target = if (isMyLocationCardOpen) {
+                                    current.vehiclePosition
+                                } else {
+                                    computeForwardChaseTarget(
+                                        vehiclePos = current.vehiclePosition,
+                                        bearingDeg = nextCamBearing,
+                                        zoom = current.camera.zoom,
+                                        is3D = true,
+                                        isNavigating = false
+                                    )
+                                }
                                 current.camera.copy(
-                                    centerLat = chaseTarget.lat,
-                                    centerLon = chaseTarget.lon,
+                                    centerLat = target.lat,
+                                    centerLon = target.lon,
                                     bearingDeg = nextCamBearing
                                 )
                             } else {
@@ -769,19 +789,29 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         bearingAnimJob?.cancel()
         cameraModeAnimJob?.cancel()
         val state = _uiState.value
-        val nextCamera = computeRecenterCameraState(
-            vehiclePosition = state.vehiclePosition,
-            vehicleBearingDeg = state.vehicleBearingDeg,
-            speedKmh = state.speedKmh,
-            navPhase = state.navPhase,
-            is3DMode = state.preferences.is3DMode,
-            isAutoZoomEnabled = state.isAutoZoomEnabled,
-            distanceToNextTurnMeters = state.distanceToNextTurnMeters,
-            selectedRoute = state.selectedRoute,
-            activeStepIndex = state.activeStepIndex,
-            nextManeuver = state.nextStep?.maneuver,
-            currentFocusNonce = state.camera.focusNonce
-        )
+        val nextCamera = if (state.activeInfoCard is MapPointInfoCard.MyLocation) {
+            computeMyLocationFocusCameraState(
+                vehiclePosition = state.vehiclePosition,
+                vehicleBearingDeg = state.vehicleBearingDeg,
+                currentZoom = state.camera.zoom,
+                is3DMode = state.preferences.is3DMode,
+                currentFocusNonce = state.camera.focusNonce
+            )
+        } else {
+            computeRecenterCameraState(
+                vehiclePosition = state.vehiclePosition,
+                vehicleBearingDeg = state.vehicleBearingDeg,
+                speedKmh = state.speedKmh,
+                navPhase = state.navPhase,
+                is3DMode = state.preferences.is3DMode,
+                isAutoZoomEnabled = state.isAutoZoomEnabled,
+                distanceToNextTurnMeters = state.distanceToNextTurnMeters,
+                selectedRoute = state.selectedRoute,
+                activeStepIndex = state.activeStepIndex,
+                nextManeuver = state.nextStep?.maneuver,
+                currentFocusNonce = state.camera.focusNonce
+            )
+        }
 
         _uiState.update { current ->
             current.copy(
@@ -834,16 +864,29 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     fun openMyLocationInfo() {
         val current = _uiState.value
         val alreadyOpen = current.activeInfoCard is MapPointInfoCard.MyLocation
-        if (alreadyOpen) {
-            _uiState.update { it.copy(activeInfoCard = null) }
+        if (alreadyOpen && isCameraFocusedOnVehicle(current)) {
+            dismissInfoCard()
             return
         }
-        recenterCamera()
-        _uiState.update {
-            it.copy(
+        bearingAnimJob?.cancel()
+        cameraModeAnimJob?.cancel()
+        val nextCamera = computeMyLocationFocusCameraState(
+            vehiclePosition = current.vehiclePosition,
+            vehicleBearingDeg = current.vehicleBearingDeg,
+            currentZoom = current.camera.zoom,
+            is3DMode = current.preferences.is3DMode,
+            currentFocusNonce = current.camera.focusNonce
+        )
+        _uiState.update { state ->
+            state.copy(
                 activeOverlay = ActiveOverlay.NONE,
                 selectedPoiPreview = null,
-                activeInfoCard = MapPointInfoCard.MyLocation
+                isFollowingVehicle = true,
+                isManualBearing = false,
+                isRouteOverview = false,
+                isManualZoomOverride = false,
+                activeInfoCard = MapPointInfoCard.MyLocation,
+                camera = nextCamera
             )
         }
     }
@@ -870,7 +913,26 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissInfoCard() {
-        _uiState.update { it.copy(activeInfoCard = null) }
+        val current = _uiState.value
+        val wasMyLocation = current.activeInfoCard is MapPointInfoCard.MyLocation
+        if (wasMyLocation && current.isFollowingVehicle && current.navPhase != NavPhase.NAVIGATING) {
+            val restoredCam = computeRecenterCameraState(
+                vehiclePosition = current.vehiclePosition,
+                vehicleBearingDeg = current.vehicleBearingDeg,
+                speedKmh = current.speedKmh,
+                navPhase = current.navPhase,
+                is3DMode = current.preferences.is3DMode,
+                isAutoZoomEnabled = current.isAutoZoomEnabled,
+                distanceToNextTurnMeters = current.distanceToNextTurnMeters,
+                selectedRoute = current.selectedRoute,
+                activeStepIndex = current.activeStepIndex,
+                nextManeuver = current.nextStep?.maneuver,
+                currentFocusNonce = current.camera.focusNonce
+            )
+            _uiState.update { it.copy(activeInfoCard = null, camera = restoredCam) }
+        } else {
+            _uiState.update { it.copy(activeInfoCard = null) }
+        }
     }
 
     fun startRouteFromDroppedPin() {
@@ -1146,10 +1208,45 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleAvoidHazards() {
         val next = !_uiState.value.preferences.avoidHazards
         viewModelScope.launch { prefsRepo.setAvoidHazards(next) }
+        _uiState.update { it.copy(preferences = it.preferences.copy(avoidHazards = next)) }
         val route = _uiState.value.selectedRoute
         if (route != null && _uiState.value.navPhase == NavPhase.ROUTE_PREVIEW) {
             val dest = route.polyline.last()
             planRouteTo(dest, route.destinationName, route.destinationAddress, resetWaypoints = false)
+        }
+    }
+
+    fun toggleAvoidTolls() {
+        val state = _uiState.value
+        val next = !state.preferences.avoidTolls
+        viewModelScope.launch { prefsRepo.setAvoidTolls(next) }
+        _uiState.update { it.copy(preferences = it.preferences.copy(avoidTolls = next)) }
+
+        val avatar = state.preferences.vehicleAvatar
+        if (avatar == VehicleAvatar.MOTOR) {
+            showToast(
+                if (next) "Preferensi bebas tol disimpan (Motor otomatis bebas tol & layang)"
+                else "Preferensi tol Mobil/Bus diubah (Motor tetap otomatis bebas tol)"
+            )
+        } else {
+            showToast(
+                if (next) "Menghindari jalan tol untuk ${avatar.title}"
+                else "Jalan tol diizinkan untuk ${avatar.title}"
+            )
+        }
+
+        val route = state.selectedRoute
+        val activePhase = state.navPhase
+        if (route != null && (activePhase == NavPhase.ROUTE_PREVIEW || activePhase == NavPhase.NAVIGATING)) {
+            val dest = route.polyline.last()
+            planRouteTo(
+                destination = dest,
+                destinationName = route.destinationName,
+                destinationAddress = route.destinationAddress,
+                autoStart = activePhase == NavPhase.NAVIGATING,
+                resetWaypoints = false,
+                keepSimulationIfActive = activePhase == NavPhase.NAVIGATING && state.isSimulatingDrive
+            )
         }
     }
 
@@ -1217,6 +1314,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openOverlay(overlay: ActiveOverlay) {
+        if (overlay != ActiveOverlay.SEARCH) {
+            alongRouteJob?.cancel()
+        }
         _uiState.update {
             it.copy(
                 activeOverlay = overlay,
@@ -1226,6 +1326,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 historyReturnToMenu = if (overlay == ActiveOverlay.HISTORY) false else it.historyReturnToMenu,
                 pickingShortcutTag = if (overlay == ActiveOverlay.SEARCH) it.pickingShortcutTag else null,
                 isPickingWaypoint = if (overlay == ActiveOverlay.SEARCH) it.isPickingWaypoint else false,
+                isAlongRouteSearch = false,
+                isSearchingAlongRoute = false,
                 isOnlineSearchAvailable = if (overlay == ActiveOverlay.SEARCH) {
                     hybridSearchRepo.isNetworkAvailable()
                 } else it.isOnlineSearchAvailable
@@ -1272,11 +1374,14 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openShortcutPicker(tag: String) {
+        alongRouteJob?.cancel()
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.SEARCH,
                 pickingShortcutTag = tag,
                 isPickingWaypoint = false,
+                isAlongRouteSearch = false,
+                isSearchingAlongRoute = false,
                 selectedSearchCategory = "ALL",
                 isOnlineSearchAvailable = hybridSearchRepo.isNetworkAvailable()
             )
@@ -1292,11 +1397,14 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Maksimal 3 pemberhentian singgah")
             return
         }
+        alongRouteJob?.cancel()
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.SEARCH,
                 pickingShortcutTag = null,
                 isPickingWaypoint = true,
+                isAlongRouteSearch = false,
+                isSearchingAlongRoute = false,
                 selectedSearchCategory = "ALL",
                 isOnlineSearchAvailable = hybridSearchRepo.isNetworkAvailable()
             )
@@ -1307,19 +1415,158 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isPickingWaypoint = false,
+                isAlongRouteSearch = false,
+                isSearchingAlongRoute = false,
                 activeOverlay = ActiveOverlay.NONE
             )
         }
     }
 
+    fun openAlongRouteSearch(initialCategory: AlongRouteCategory = AlongRouteCategory.ALL) {
+        val route = _uiState.value.selectedRoute
+        if (route == null) {
+            showToast("Pilih rute terlebih dahulu untuk mencari di sepanjang rute")
+            openOverlay(ActiveOverlay.SEARCH)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.SEARCH,
+                pickingShortcutTag = null,
+                isPickingWaypoint = false,
+                isAlongRouteSearch = true,
+                alongRouteCategory = initialCategory,
+                isOnlineSearchAvailable = hybridSearchRepo.isNetworkAvailable()
+            )
+        }
+        refreshAlongRouteResults()
+    }
+
+    fun setAlongRouteSearchMode(enabled: Boolean) {
+        if (enabled && _uiState.value.selectedRoute == null) {
+            showToast("Belum ada rute aktif untuk pencarian searah")
+            return
+        }
+        if (enabled) {
+            _uiState.update {
+                it.copy(
+                    isAlongRouteSearch = true,
+                    isOnlineSearchAvailable = hybridSearchRepo.isNetworkAvailable()
+                )
+            }
+            refreshAlongRouteResults()
+        } else {
+            alongRouteJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isAlongRouteSearch = false,
+                    isSearchingAlongRoute = false
+                )
+            }
+        }
+    }
+
+    fun selectAlongRouteCategory(category: AlongRouteCategory) {
+        _uiState.update { it.copy(alongRouteCategory = category) }
+        refreshAlongRouteResults()
+    }
+
+    private fun refreshAlongRouteResults() {
+        alongRouteJob?.cancel()
+        val state = _uiState.value
+        val route = state.selectedRoute ?: run {
+            _uiState.update { it.copy(alongRouteResults = emptyList(), isSearchingAlongRoute = false) }
+            return
+        }
+        val category = state.alongRouteCategory
+        val vehiclePos = state.vehiclePosition
+        val offlineCandidates = AlongRouteFinder.findAlongRoute(
+            route = route,
+            vehiclePosition = vehiclePos,
+            category = category,
+            offlinePois = state.activePack.pois,
+            savedPlaces = state.savedPlaces
+        )
+        val hasNet = hybridSearchRepo.isNetworkAvailable()
+        _uiState.update {
+            it.copy(
+                alongRouteResults = offlineCandidates,
+                isSearchingAlongRoute = hasNet,
+                isOnlineSearchAvailable = hasNet
+            )
+        }
+        if (!hasNet) return
+
+        alongRouteJob = viewModelScope.launch {
+            val onlineCandidates = hybridSearchRepo.searchOnlineAlongRoute(
+                route = route,
+                vehiclePosition = vehiclePos,
+                category = category
+            )
+            val merged = buildList {
+                addAll(offlineCandidates)
+                onlineCandidates.forEach { online ->
+                    val duplicate = offlineCandidates.any { off ->
+                        GeoMath.haversineMeters(
+                            LatLon(off.lat, off.lon),
+                            LatLon(online.lat, online.lon)
+                        ) < 120.0 && off.title.equals(online.title, ignoreCase = true)
+                    }
+                    if (!duplicate) add(online)
+                }
+            }.sortedWith(
+                compareBy<AlongRouteCandidate> { it.aheadDistanceMeters }
+                    .thenBy { it.detourMeters }
+            )
+            val latest = _uiState.value
+            if (latest.isAlongRouteSearch && latest.alongRouteCategory == category) {
+                _uiState.update {
+                    it.copy(
+                        alongRouteResults = merged,
+                        isSearchingAlongRoute = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectAlongRouteCandidate(candidate: AlongRouteCandidate) {
+        closeOverlay()
+        addWaypoint(
+            name = candidate.title,
+            address = candidate.subtitle,
+            latLon = LatLon(candidate.lat, candidate.lon)
+        )
+    }
+
+    fun onVoiceSearchQuery(spokenText: String) {
+        val cleaned = spokenText.trim()
+        if (cleaned.isEmpty()) return
+        alongRouteJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.SEARCH,
+                isAlongRouteSearch = false,
+                isSearchingAlongRoute = false,
+                selectedSearchCategory = "ALL",
+                isOnlineSearchAvailable = hybridSearchRepo.isNetworkAvailable()
+            )
+        }
+        updateSearchQuery(cleaned)
+        triggerImmediateAddressSearch()
+    }
+
     fun closeOverlay() {
+        alongRouteJob?.cancel()
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.NONE,
                 sharePreferredMode = null,
                 historyReturnToMenu = false,
                 pickingShortcutTag = null,
-                isPickingWaypoint = false
+                isPickingWaypoint = false,
+                isAlongRouteSearch = false,
+                isSearchingAlongRoute = false
             )
         }
     }
@@ -1852,14 +2099,15 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         routeCalcJob?.cancel()
 
         fun computeOfflineFallback(): List<com.example.map.ComputedRoute> {
-            val pack = if (state.activePack.isProceduralFallback &&
-                GeoMath.haversineMeters(origin, state.activePack.center) >= 1500.0
+            val latestState = _uiState.value
+            val pack = if (latestState.activePack.isProceduralFallback &&
+                GeoMath.haversineMeters(origin, latestState.activePack.center) >= 1500.0
             ) {
                 OfflineCityPackCatalog.buildProceduralPackAround(origin.lat, origin.lon)
             } else {
-                state.activePack
+                latestState.activePack
             }
-            val regionalHazards = state.hazards.filter { it.regionId == pack.regionId }
+            val regionalHazards = latestState.hazards.filter { it.regionId == pack.regionId }
             return OfflineRouter.findMultiStopRoutes(
                 pack = pack,
                 origin = origin,
@@ -1868,8 +2116,9 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 destinationName = destinationName,
                 destinationAddress = destinationAddress,
                 hazards = regionalHazards,
-                avoidHazards = state.preferences.avoidHazards,
-                vehicleAvatar = state.preferences.vehicleAvatar
+                avoidHazards = latestState.preferences.avoidHazards,
+                vehicleAvatar = latestState.preferences.vehicleAvatar,
+                avoidTolls = latestState.preferences.avoidTolls
             )
         }
 
@@ -1904,6 +2153,7 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
         // Prioritize real OpenStreetMap road routing (OSRM primary + backup mirror) when online,
         // and only fall back to offline vector graph if all online routers fail.
         routeCalcJob = viewModelScope.launch {
+            val latestPrefs = _uiState.value.preferences
             val osrmRoutes = osrmRoutingRepo.findMultiStopRoutes(
                 origin = origin,
                 waypoints = activeWaypoints,
@@ -1911,7 +2161,8 @@ class NavViewModel(application: Application) : AndroidViewModel(application) {
                 destinationName = destinationName,
                 destinationAddress = destinationAddress,
                 hazards = _uiState.value.hazards,
-                vehicleAvatar = _uiState.value.preferences.vehicleAvatar
+                vehicleAvatar = latestPrefs.vehicleAvatar,
+                avoidTolls = latestPrefs.avoidTolls
             )
             if (requestId != activeRouteRequestId) return@launch
 
@@ -2576,6 +2827,42 @@ internal fun computeRecenterCameraState(
         anchorYFraction = targetAnchor,
         focusNonce = currentFocusNonce + 1L
     )
+}
+
+internal fun computeMyLocationFocusCameraState(
+    vehiclePosition: LatLon,
+    vehicleBearingDeg: Float,
+    currentZoom: Float,
+    is3DMode: Boolean,
+    currentFocusNonce: Long
+): MapCamera3D {
+    val targetBearing = if (is3DMode) GeoMath.normalizeAngle(vehicleBearingDeg) else 0f
+    val targetPitch = if (is3DMode) 42f else 0f
+    val targetZoom = when {
+        currentZoom < 1.85f -> 1.85f
+        currentZoom <= 2.15f -> currentZoom
+        else -> 2.05f
+    }
+    return MapCamera3D(
+        centerLat = vehiclePosition.lat,
+        centerLon = vehiclePosition.lon,
+        bearingDeg = targetBearing,
+        pitchDeg = targetPitch,
+        zoom = targetZoom,
+        anchorYFraction = 0.50f,
+        focusNonce = currentFocusNonce + 1L
+    )
+}
+
+internal fun isCameraFocusedOnVehicle(state: NavUiState): Boolean {
+    if (!state.isFollowingVehicle || state.isRouteOverview) return false
+    val expectedMinZoom = if (state.activeInfoCard is MapPointInfoCard.MyLocation) 1.65f else 1.48f
+    if (state.camera.zoom < expectedMinZoom) return false
+    val distFromVehicleM = GeoMath.haversineMeters(
+        LatLon(state.camera.centerLat, state.camera.centerLon),
+        state.vehiclePosition
+    )
+    return distFromVehicleM <= 95.0
 }
 
 internal fun buildRecentSearchKey(title: String, lat: Double, lon: Double): String {

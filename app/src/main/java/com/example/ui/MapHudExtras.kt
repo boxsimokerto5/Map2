@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.LocalParking
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Restaurant
@@ -157,6 +158,7 @@ fun PoiPreviewBottomCard(
         PoiCategory.HOSPITAL -> HazardRed
         PoiCategory.MALL -> Color(0xFFA855F7)
         PoiCategory.STATION -> PoliceBlue
+        PoiCategory.MOSQUE -> Color(0xFF14B8A6)
         else -> NeonMint
     }
     val icon = when (poi.category) {
@@ -166,6 +168,7 @@ fun PoiPreviewBottomCard(
         PoiCategory.STATION -> Icons.Rounded.Train
         PoiCategory.PARKING -> Icons.Rounded.LocalParking
         PoiCategory.FOOD -> Icons.Rounded.Restaurant
+        PoiCategory.MOSQUE -> Icons.Rounded.Mosque
         else -> Icons.Rounded.Place
     }
 

@@ -3,6 +3,7 @@ package com.example.map
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.example.data.local.SavedPlaceEntity
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -14,7 +15,9 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Query
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.hypot
 
 enum class SearchResultSource {
     ONLINE_ADDRESS,
@@ -29,6 +32,30 @@ data class HybridSearchResult(
     val lon: Double,
     val regionHint: String?,
     val source: SearchResultSource
+)
+
+enum class AlongRouteCategory(
+    val label: String,
+    val poiCategory: PoiCategory?,
+    val searchKeywords: List<String>
+) {
+    ALL("Semua", null, listOf("SPBU Pertamina", "Masjid", "Rumah Makan")),
+    FUEL("SPBU", PoiCategory.FUEL, listOf("SPBU Pertamina")),
+    MOSQUE("Masjid", PoiCategory.MOSQUE, listOf("Masjid")),
+    FOOD("Tempat Makan", PoiCategory.FOOD, listOf("Rumah Makan"))
+}
+
+data class AlongRouteCandidate(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val category: PoiCategory,
+    val lat: Double,
+    val lon: Double,
+    val aheadDistanceMeters: Double,
+    val detourMeters: Double,
+    val routeProgressMeters: Double,
+    val isOnline: Boolean
 )
 
 data class ParsedIndonesianAddress(
@@ -136,7 +163,9 @@ private interface NominatimApiService {
         @Query("addressdetails") addressDetails: Int = 1,
         @Query("countrycodes") countryCodes: String = "id",
         @Query("accept-language") acceptLanguage: String = "id",
-        @Query("limit") limit: Int = 8
+        @Query("limit") limit: Int = 8,
+        @Query("viewbox") viewbox: String? = null,
+        @Query("bounded") bounded: Int? = null
     ): List<NominatimPlaceDto>
 }
 
@@ -289,5 +318,204 @@ class HybridAddressSearchRepository(private val context: Context) {
             dto.displayName.split(",").drop(1).take(3).joinToString(",") { it.trim() }
         }
         return title to subtitle
+    }
+
+    suspend fun searchOnlineAlongRoute(
+        route: ComputedRoute,
+        vehiclePosition: LatLon,
+        category: AlongRouteCategory
+    ): List<AlongRouteCandidate> = withContext(Dispatchers.IO) {
+        if (!isNetworkAvailable() || route.polyline.size < 2) return@withContext emptyList()
+
+        val lats = route.polyline.map { it.lat } + vehiclePosition.lat
+        val lons = route.polyline.map { it.lon } + vehiclePosition.lon
+        val padDeg = 0.018 // ~2 km koridor kiri/kanan rute
+        val minLon = (lons.minOrNull() ?: vehiclePosition.lon) - padDeg
+        val maxLon = (lons.maxOrNull() ?: vehiclePosition.lon) + padDeg
+        val minLat = (lats.minOrNull() ?: vehiclePosition.lat) - padDeg
+        val maxLat = (lats.maxOrNull() ?: vehiclePosition.lat) + padDeg
+        val viewbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", minLon, maxLat, maxLon, minLat)
+
+        val collected = mutableListOf<OfflinePoi>()
+        for (keyword in category.searchKeywords) {
+            val mappedCategory = when {
+                keyword.contains("SPBU", ignoreCase = true) -> PoiCategory.FUEL
+                keyword.contains("Masjid", ignoreCase = true) -> PoiCategory.MOSQUE
+                else -> PoiCategory.FOOD
+            }
+            val places = runCatching {
+                api.searchAddresses(
+                    query = keyword,
+                    limit = 6,
+                    viewbox = viewbox,
+                    bounded = 1
+                )
+            }.getOrDefault(emptyList())
+
+            places.forEach { dto ->
+                val lat = dto.lat.toDoubleOrNull() ?: return@forEach
+                val lon = dto.lon.toDoubleOrNull() ?: return@forEach
+                val (title, subtitle) = formatNominatimPlace(dto, requestedHouseNumber = null)
+                collected += OfflinePoi(
+                    id = "osm_along_${mappedCategory.name}_${dto.placeId}",
+                    name = title,
+                    category = mappedCategory,
+                    address = subtitle.ifBlank { "Sepanjang Rute Aktif (OSM)" },
+                    lat = lat,
+                    lon = lon,
+                    regionId = "online"
+                )
+            }
+        }
+
+        AlongRouteFinder.findAlongRoute(
+            route = route,
+            vehiclePosition = vehiclePosition,
+            category = category,
+            offlinePois = collected,
+            savedPlaces = emptyList(),
+            isOnlineSource = true
+        )
+    }
+}
+
+object AlongRouteFinder {
+
+    private data class RouteProjection(
+        val progressMeters: Double,
+        val detourMeters: Double
+    )
+
+    private val defaultAllowedCategories = setOf(
+        PoiCategory.FUEL,
+        PoiCategory.MOSQUE,
+        PoiCategory.FOOD
+    )
+
+    fun findAlongRoute(
+        route: ComputedRoute,
+        vehiclePosition: LatLon,
+        category: AlongRouteCategory,
+        offlinePois: List<OfflinePoi>,
+        savedPlaces: List<SavedPlaceEntity> = emptyList(),
+        maxDetourMeters: Double = 1500.0,
+        minAheadMeters: Double = -150.0,
+        isOnlineSource: Boolean = false
+    ): List<AlongRouteCandidate> {
+        val polyline = route.polyline
+        if (polyline.size < 2) return emptyList()
+
+        val cumDist = DoubleArray(polyline.size)
+        for (i in 1 until polyline.size) {
+            cumDist[i] = cumDist[i - 1] + GeoMath.haversineMeters(polyline[i - 1], polyline[i])
+        }
+
+        val vehicleProj = projectOntoPolyline(vehiclePosition, polyline, cumDist)
+        val allowedCategories = category.poiCategory?.let { setOf(it) } ?: defaultAllowedCategories
+
+        val rawItems = buildList {
+            offlinePois.forEach { poi ->
+                if (poi.category in allowedCategories) {
+                    add(
+                        AlongRouteCandidate(
+                            id = poi.id,
+                            title = poi.name,
+                            subtitle = poi.address,
+                            category = poi.category,
+                            lat = poi.lat,
+                            lon = poi.lon,
+                            aheadDistanceMeters = 0.0,
+                            detourMeters = 0.0,
+                            routeProgressMeters = 0.0,
+                            isOnline = isOnlineSource || poi.id.startsWith("osm_along_")
+                        )
+                    )
+                }
+            }
+            savedPlaces.forEach { saved ->
+                val cat = PoiCategory.entries.firstOrNull { it.name == saved.category }
+                if (cat != null && cat in allowedCategories) {
+                    add(
+                        AlongRouteCandidate(
+                            id = "saved_${saved.id}",
+                            title = saved.name,
+                            subtitle = saved.address,
+                            category = cat,
+                            lat = saved.lat,
+                            lon = saved.lon,
+                            aheadDistanceMeters = 0.0,
+                            detourMeters = 0.0,
+                            routeProgressMeters = 0.0,
+                            isOnline = false
+                        )
+                    )
+                }
+            }
+        }
+
+        val projected = rawItems.mapNotNull { item ->
+            val proj = projectOntoPolyline(LatLon(item.lat, item.lon), polyline, cumDist)
+            val ahead = proj.progressMeters - vehicleProj.progressMeters
+            if (proj.detourMeters <= maxDetourMeters && ahead >= minAheadMeters) {
+                item.copy(
+                    aheadDistanceMeters = ahead,
+                    detourMeters = proj.detourMeters,
+                    routeProgressMeters = proj.progressMeters
+                )
+            } else {
+                null
+            }
+        }.sortedWith(
+            compareBy<AlongRouteCandidate> { it.aheadDistanceMeters.coerceAtLeast(0.0) }
+                .thenBy { it.detourMeters }
+        )
+
+        val deduped = mutableListOf<AlongRouteCandidate>()
+        for (candidate in projected) {
+            val duplicate = deduped.any { existing ->
+                existing.title.equals(candidate.title, ignoreCase = true) ||
+                    (existing.category == candidate.category &&
+                        GeoMath.haversineMeters(
+                            LatLon(existing.lat, existing.lon),
+                            LatLon(candidate.lat, candidate.lon)
+                        ) < 90.0)
+            }
+            if (!duplicate) {
+                deduped += candidate
+            }
+        }
+        return deduped
+    }
+
+    private fun projectOntoPolyline(
+        point: LatLon,
+        polyline: List<LatLon>,
+        cumDist: DoubleArray
+    ): RouteProjection {
+        var bestDetour = Double.MAX_VALUE
+        var bestProgress = 0.0
+
+        for (i in 0 until polyline.lastIndex) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val (px, py) = GeoMath.toLocalMeters(point, a.lat, a.lon)
+            val (bx, by) = GeoMath.toLocalMeters(b, a.lat, a.lon)
+            val lenSq = bx * bx + by * by
+            val rawT = if (lenSq <= 0.001f) 0f else (px * bx + py * by) / lenSq
+            val clampedT = rawT.coerceIn(0f, 1f)
+            val projX = clampedT * bx
+            val projY = clampedT * by
+            val detour = hypot((px - projX).toDouble(), (py - projY).toDouble())
+            if (detour < bestDetour) {
+                bestDetour = detour
+                val segLen = cumDist[i + 1] - cumDist[i]
+                bestProgress = if (i == 0 && rawT < 0f) {
+                    rawT * segLen
+                } else {
+                    cumDist[i] + clampedT * segLen
+                }
+            }
+        }
+        return RouteProjection(progressMeters = bestProgress, detourMeters = bestDetour)
     }
 }

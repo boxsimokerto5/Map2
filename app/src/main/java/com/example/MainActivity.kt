@@ -57,6 +57,7 @@ import com.example.ui.SearchDestinationOverlay
 import com.example.ui.ShareEtaSheetOverlay
 import com.example.ui.TripAndHazardHistoryScreen
 import com.example.ui.VehiclePickerSheetOverlay
+import com.example.ui.rememberVoiceSearchLauncher
 import com.example.ui.theme.VeloWayTheme
 
 class MainActivity : ComponentActivity() {
@@ -166,18 +167,33 @@ fun VeloWayApp(
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    var pendingFocusMyLocationAfterPermission by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         viewModel.onLocationPermissionResult(granted)
+        if (granted && pendingFocusMyLocationAfterPermission) {
+            pendingFocusMyLocationAfterPermission = false
+            viewModel.openMyLocationInfo()
+        } else {
+            pendingFocusMyLocationAfterPermission = false
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
     var askedNotificationOnce by remember { mutableStateOf(false) }
+
+    val voiceSearchLauncher = rememberVoiceSearchLauncher(
+        onResult = viewModel::onVoiceSearchQuery,
+        onUnavailable = {
+            viewModel.notifyMessage("Pengenalan suara tidak tersedia di perangkat ini")
+        }
+    )
 
     LaunchedEffect(Unit) {
         if (!state.hasLocationPermission) {
@@ -248,6 +264,21 @@ fun VeloWayApp(
 
     VeloWayTheme(nightMode = state.preferences.nightMode) {
         Box(modifier = Modifier.fillMaxSize()) {
+            val topMapOverlayPaddingDp = when {
+                isInPipMode -> 0f
+                state.navPhase == NavPhase.NAVIGATING -> 136f
+                else -> 112f
+            }
+            val bottomMapOverlayPaddingDp = when {
+                isInPipMode -> 0f
+                state.activeInfoCard != null -> 256f
+                state.selectedPoiPreview != null && state.navPhase != NavPhase.NAVIGATING -> 180f
+                state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 332f
+                state.navPhase == NavPhase.ROUTE_PREVIEW -> 280f
+                state.navPhase == NavPhase.NAVIGATING -> 156f
+                else -> 164f
+            }
+
             // Real OpenStreetMap 3D Vector Map via MapLibre Native (with Offline Fallback)
             MapLibreVectorMap(
                 pack = state.activePack,
@@ -267,6 +298,8 @@ fun VeloWayApp(
                 showStreetLabels = state.preferences.showStreetLabels,
                 show3DBuildings = state.preferences.show3DBuildings,
                 isInPipMode = isInPipMode,
+                topOverlayPaddingDp = topMapOverlayPaddingDp,
+                bottomOverlayPaddingDp = bottomMapOverlayPaddingDp,
                 onDirectCameraGesture = viewModel::onDirectCameraGesture,
                 onPoiTapped = viewModel::selectPoi,
                 onHazardTapped = { hz -> viewModel.upvoteHazard(hz.id) },
@@ -288,6 +321,7 @@ fun VeloWayApp(
                 onOpenMapLayers = { viewModel.openOverlay(ActiveOverlay.MAP_LAYERS) },
                 onGpsStatusClick = {
                     if (!state.hasLocationPermission) {
+                        pendingFocusMyLocationAfterPermission = true
                         permissionLauncher.launch(
                             arrayOf(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
@@ -306,6 +340,9 @@ fun VeloWayApp(
                 onSelectQuickPlace = viewModel::selectSavedPlace,
                 onSelectRouteOption = viewModel::selectRouteOption,
                 onToggleAvoidHazards = viewModel::toggleAvoidHazards,
+                onToggleAvoidTolls = viewModel::toggleAvoidTolls,
+                onVoiceSearchClick = voiceSearchLauncher,
+                onOpenAlongRouteSearch = viewModel::openAlongRouteSearch,
                 onSaveRouteDestination = viewModel::saveCurrentRouteDestination,
                 onOpenRouteSteps = { viewModel.openOverlay(ActiveOverlay.ROUTE_STEPS) },
                 onOpenRouteDetails = viewModel::openRouteDetailsSheet,
@@ -367,6 +404,10 @@ fun VeloWayApp(
                         onSelectRecentSearch = viewModel::selectRecentSearch,
                         onDeleteRecentSearch = viewModel::deleteRecentSearch,
                         onClearRecentSearches = viewModel::clearRecentSearches,
+                        onVoiceSearchClick = voiceSearchLauncher,
+                        onToggleAlongRouteMode = viewModel::setAlongRouteSearchMode,
+                        onSelectAlongRouteCategory = viewModel::selectAlongRouteCategory,
+                        onSelectAlongRouteCandidate = viewModel::selectAlongRouteCandidate,
                         onClose = viewModel::closeOverlay
                     )
                 }
@@ -426,6 +467,7 @@ fun VeloWayApp(
                         onToggleNightMode = viewModel::toggleNightMode,
                         onToggle3DMode = viewModel::toggle3DMode,
                         onToggleAvoidHazards = viewModel::toggleAvoidHazards,
+                        onToggleAvoidTolls = viewModel::toggleAvoidTolls,
                         onSelectVoiceVerbosity = viewModel::setVoiceVerbosity,
                         onSelectVoiceRate = viewModel::setVoiceSpeechRate,
                         onTestVoice = viewModel::testVoiceGuidance,

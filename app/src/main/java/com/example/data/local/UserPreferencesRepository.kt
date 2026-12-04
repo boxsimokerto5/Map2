@@ -34,6 +34,7 @@ data class UserPreferences(
     val voiceEnabled: Boolean = true,
     val is3DMode: Boolean = true,
     val avoidHazards: Boolean = true,
+    val avoidTolls: Boolean = false,
     val activeRegionId: String = "surabaya_center",
     val vehicleAvatar: VehicleAvatar = VehicleAvatar.BUS,
     val distanceUnit: DistanceUnit = DistanceUnit.KM,
@@ -62,6 +63,7 @@ class UserPreferencesRepository(private val context: Context) {
         val VOICE_ENABLED = booleanPreferencesKey("voice_enabled")
         val IS_3D_MODE = booleanPreferencesKey("is_3d_mode")
         val AVOID_HAZARDS = booleanPreferencesKey("avoid_hazards")
+        val AVOID_TOLLS = booleanPreferencesKey("avoid_tolls")
         val ACTIVE_REGION_ID = stringPreferencesKey("active_region_id")
         val VEHICLE_AVATAR = stringPreferencesKey("vehicle_avatar")
         val DISTANCE_UNIT = stringPreferencesKey("distance_unit")
@@ -99,6 +101,7 @@ class UserPreferencesRepository(private val context: Context) {
             voiceEnabled = voiceVerbosity != VoiceVerbosity.MUTED,
             is3DMode = prefs[Keys.IS_3D_MODE] ?: true,
             avoidHazards = prefs[Keys.AVOID_HAZARDS] ?: true,
+            avoidTolls = prefs[Keys.AVOID_TOLLS] ?: false,
             activeRegionId = prefs[Keys.ACTIVE_REGION_ID] ?: "surabaya_center",
             vehicleAvatar = avatar,
             distanceUnit = distanceUnit,
@@ -133,6 +136,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAvoidHazards(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AVOID_HAZARDS] = enabled }
+    }
+
+    suspend fun setAvoidTolls(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AVOID_TOLLS] = enabled }
     }
 
     suspend fun setActiveRegionId(regionId: String) {

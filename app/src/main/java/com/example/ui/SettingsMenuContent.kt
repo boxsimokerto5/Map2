@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Toll
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ fun SettingsMenuContent(
     onToggleNightMode: () -> Unit,
     onToggle3DMode: () -> Unit,
     onToggleAvoidHazards: () -> Unit,
+    onToggleAvoidTolls: () -> Unit = {},
     onSelectVoiceVerbosity: (VoiceVerbosity) -> Unit,
     onSelectVoiceRate: (Float) -> Unit,
     onTestVoice: () -> Unit,
@@ -333,6 +335,17 @@ fun SettingsMenuContent(
             checked = preferences.avoidHazards,
             testTag = "settings_avoid_hazards",
             onCheckedChange = { onToggleAvoidHazards() }
+        )
+
+        SettingsToggleRowCard(
+            icon = Icons.Rounded.Toll,
+            iconTint = AmberAlert,
+            iconBg = AmberAlert.copy(alpha = 0.16f),
+            title = "Hindari Jalan Tol (Mobil/Bus)",
+            subtitle = "Motor otomatis menghindari jalan tol & layang khusus mobil",
+            checked = preferences.avoidTolls,
+            testTag = "settings_avoid_tolls",
+            onCheckedChange = { onToggleAvoidTolls() }
         )
 
         val layerCount = preferences.activeLayerFilterCount

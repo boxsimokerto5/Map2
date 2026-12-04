@@ -214,6 +214,16 @@ object OfflineCityPackCatalog {
                 }
             }
         }
+        // Jalan Tol lingkar luar khusus mobil/bus (dihindari otomatis oleh motor / opsi bebas tol)
+        edges += MapEdge(
+            id = "et_p_1",
+            fromId = "p_0_0",
+            toId = "p_0_4",
+            roadName = "Jl. Tol Lingkar Kota",
+            roadClass = RoadClass.HIGHWAY,
+            speedLimitKmh = 95,
+            isTollRoad = true
+        )
         // Gang sempit khusus motor (jalan pintas antar-blok)
         edges += MapEdge("ea_p_1", "p_1_1", "p_2_2", "Gg. Pintas Melati", RoadClass.ALLEY)
         edges += MapEdge("ea_p_2", "p_2_1", "p_3_2", "Gg. Mawar Dalam", RoadClass.ALLEY)
@@ -253,10 +263,14 @@ object OfflineCityPackCatalog {
         val p1 = GeoMath.offsetByMeters(lat, lon, 280.0, 280.0)
         val p2 = GeoMath.offsetByMeters(lat, lon, -280.0, 560.0)
         val p3 = GeoMath.offsetByMeters(lat, lon, 560.0, -280.0)
+        val p4 = GeoMath.offsetByMeters(lat, lon, 0.0, 280.0)
+        val p5 = GeoMath.offsetByMeters(lat, lon, 280.0, 0.0)
         pois += listOf(
             OfflinePoi("proc_poi_1", "SPBU Terdekat", PoiCategory.FUEL, ewNames[3], p1.lat, p1.lon, "local_grid"),
             OfflinePoi("proc_poi_2", "Pusat Kota", PoiCategory.LANDMARK, nsNames[1], p2.lat, p2.lon, "local_grid"),
-            OfflinePoi("proc_poi_3", "Area Parkir Sentral", PoiCategory.PARKING, ewNames[1], p3.lat, p3.lon, "local_grid")
+            OfflinePoi("proc_poi_3", "Area Parkir Sentral", PoiCategory.PARKING, ewNames[1], p3.lat, p3.lon, "local_grid"),
+            OfflinePoi("proc_poi_4", "Masjid Agung Kota", PoiCategory.MOSQUE, nsNames[2], p4.lat, p4.lon, "local_grid"),
+            OfflinePoi("proc_poi_5", "Warung Nusantara", PoiCategory.FOOD, ewNames[2], p5.lat, p5.lon, "local_grid")
         )
 
         return OfflineCityVectorPack(
@@ -361,6 +375,10 @@ object OfflineCityPackCatalog {
         builder.addEdge(gridIds[1][3], kayoonMid, "Jl. Kayoon", RoadClass.ARTERIAL)
         builder.addEdge(kayoonMid, gridIds[2][4], "Jl. Kayoon", RoadClass.ARTERIAL)
 
+        // Jalur tol ekspres Surabaya (mobil/bus, otomatis dihindari motor & mode bebas tol)
+        builder.addEdge(gridIds[0][0], gridIds[0][4], "Jl. Tol Waru – Perak", RoadClass.HIGHWAY, speedLimitKmh = 95, isTollRoad = true)
+        builder.addEdge(gridIds[0][4], gridIds[4][4], "Jl. Tol Surabaya – Gempol", RoadClass.HIGHWAY, speedLimitKmh = 95, isTollRoad = true)
+
         // Gang khusus motor (pintasan antar-blok Surabaya)
         builder.addEdge(gridIds[1][1], gridIds[2][2], "Gg. Kaliasin Pintas", RoadClass.ALLEY)
         builder.addEdge(gridIds[2][1], gridIds[3][2], "Gg. Genteng Sidomulyo", RoadClass.ALLEY)
@@ -413,7 +431,10 @@ object OfflineCityPackCatalog {
             OfflinePoi("sby_spbu", "SPBU Pertamina Kayoon", PoiCategory.FUEL, "Jl. Kayoon No. 48, Surabaya", -7.2688, 112.7485, "surabaya_center"),
             OfflinePoi("sby_rs", "RSUD Dr. Soetomo", PoiCategory.HOSPITAL, "Jl. Mayjen Prof. Dr. Moestopo, Surabaya", -7.2683, 112.7580, "surabaya_center"),
             OfflinePoi("sby_parkir", "Gedung Parkir Tunjungan", PoiCategory.PARKING, "Jl. Tunjungan No. 55, Surabaya", -7.2573, 112.7385, "surabaya_center"),
-            OfflinePoi("sby_kuliner", "Sentra Kuliner Genteng", PoiCategory.FOOD, "Jl. Genteng Kali No. 22, Surabaya", -7.2546, 112.7418, "surabaya_center")
+            OfflinePoi("sby_kuliner", "Sentra Kuliner Genteng", PoiCategory.FOOD, "Jl. Genteng Kali No. 22, Surabaya", -7.2546, 112.7418, "surabaya_center"),
+            OfflinePoi("sby_rawon", "Rawon Embong Malang", PoiCategory.FOOD, "Jl. Embong Malang No. 78, Surabaya", -7.2580, 112.7355, "surabaya_center"),
+            OfflinePoi("sby_masjid_rahmat", "Masjid Rahmat Kembang Kuning", PoiCategory.MOSQUE, "Jl. Kembang Kuning No. 79, Surabaya", -7.2712, 112.7330, "surabaya_center"),
+            OfflinePoi("sby_masjid_muhajirin", "Masjid Al-Muhajirin Pemuda", PoiCategory.MOSQUE, "Jl. Pemuda No. 17, Surabaya", -7.2636, 112.7460, "surabaya_center")
         )
 
         return builder.build(
@@ -455,6 +476,8 @@ object OfflineCityPackCatalog {
                 builder.addEdge(gridIds[r][c], gridIds[r + 1][c], name, rc)
             }
         }
+        builder.addEdge(gridIds[0][0], gridIds[0][4], "Jl. Tol Dalam Kota", RoadClass.HIGHWAY, speedLimitKmh = 95, isTollRoad = true)
+        builder.addEdge(gridIds[1][0], gridIds[1][3], "JLNT Casablanca", RoadClass.HIGHWAY, speedLimitKmh = 85, isTollRoad = true)
         builder.addEdge(gridIds[1][1], gridIds[2][2], "Gg. Karet Pintas", RoadClass.ALLEY)
         builder.addEdge(gridIds[2][3], gridIds[3][4], "Gg. Menteng Dalam", RoadClass.ALLEY)
         builder.addEdge(gridIds[2][1], gridIds[3][2], "Gg. Kebon Kacang", RoadClass.ALLEY)
@@ -482,7 +505,9 @@ object OfflineCityPackCatalog {
             OfflinePoi("jkt_gi", "Grand Indonesia Mall", PoiCategory.MALL, "Jl. M.H. Thamrin No. 1, Jakarta", -6.1952, 106.8199, "jakarta_cbd"),
             OfflinePoi("jkt_suropati", "Taman Suropati", PoiCategory.LANDMARK, "Jl. Taman Suropati, Menteng", -6.1994, 106.8326, "jakarta_cbd"),
             OfflinePoi("jkt_gambir", "Stasiun Gambir", PoiCategory.STATION, "Jl. Medan Merdeka Timur, Jakarta", -6.1767, 106.8306, "jakarta_cbd"),
-            OfflinePoi("jkt_spbu_cbd", "SPBU Sudirman", PoiCategory.FUEL, "Jl. Jend. Gatot Subroto, Jakarta", -6.2195, 106.8210, "jakarta_cbd")
+            OfflinePoi("jkt_spbu_cbd", "SPBU Sudirman", PoiCategory.FUEL, "Jl. Jend. Gatot Subroto, Jakarta", -6.2195, 106.8210, "jakarta_cbd"),
+            OfflinePoi("jkt_masjid", "Masjid Agung Sunda Kelapa", PoiCategory.MOSQUE, "Jl. Taman Sunda Kelapa, Menteng", -6.2007, 106.8323, "jakarta_cbd"),
+            OfflinePoi("jkt_sabang", "Kuliner Jalan Sabang", PoiCategory.FOOD, "Jl. H. Agus Salim, Menteng", -6.1868, 106.8249, "jakarta_cbd")
         )
 
         return builder.build(
@@ -522,6 +547,7 @@ object OfflineCityPackCatalog {
                 builder.addEdge(gridIds[r][c], gridIds[r + 1][c], nsNames[c], rc)
             }
         }
+        builder.addEdge(gridIds[3][0], gridIds[3][4], "Jl. Layang Pasupati", RoadClass.HIGHWAY, speedLimitKmh = 90, isTollRoad = true)
         builder.addEdge(gridIds[1][1], gridIds[2][2], "Gg. Braga Selatan", RoadClass.ALLEY)
         builder.addEdge(gridIds[2][2], gridIds[3][3], "Gg. Dago Pojok", RoadClass.ALLEY)
         builder.addEdge(gridIds[1][2], gridIds[2][3], "Gg. Cihampelas Dalam", RoadClass.ALLEY)
@@ -536,7 +562,8 @@ object OfflineCityPackCatalog {
             OfflinePoi("bdg_braga", "Jalan Braga", PoiCategory.FOOD, "Jl. Braga, Sumur Bandung", -6.9178, 107.6094, "bandung_dago"),
             OfflinePoi("bdg_asia", "Alun-Alun Bandung", PoiCategory.LANDMARK, "Jl. Asia Afrika, Bandung", -6.9218, 107.6070, "bandung_dago"),
             OfflinePoi("bdg_itb", "Kampus ITB Ganesha", PoiCategory.LANDMARK, "Jl. Ganesha No. 10, Bandung", -6.8915, 107.6107, "bandung_dago"),
-            OfflinePoi("bdg_spbu", "SPBU Dago", PoiCategory.FUEL, "Jl. Ir. H. Juanda No. 120, Bandung", -6.8980, 107.6131, "bandung_dago")
+            OfflinePoi("bdg_spbu", "SPBU Dago", PoiCategory.FUEL, "Jl. Ir. H. Juanda No. 120, Bandung", -6.8980, 107.6131, "bandung_dago"),
+            OfflinePoi("bdg_masjid", "Masjid Raya Bandung", PoiCategory.MOSQUE, "Jl. Dalem Kaum, Bandung", -6.9218, 107.6061, "bandung_dago")
         )
 
         return builder.build(
@@ -564,7 +591,9 @@ object OfflineCityPackCatalog {
             OfflinePoi("smg_sl", "Simpang Lima Semarang", PoiCategory.LANDMARK, "Jl. Pahlawan, Semarang", -6.9904, 110.4229, "semarang_kota"),
             OfflinePoi("smg_ls", "Lawang Sewu", PoiCategory.LANDMARK, "Jl. Pemuda No. 160, Semarang", -6.9839, 110.4105, "semarang_kota"),
             OfflinePoi("smg_tawang", "Stasiun Semarang Tawang", PoiCategory.STATION, "Jl. Taman Tawang No. 1, Semarang", -6.9647, 110.4280, "semarang_kota"),
-            OfflinePoi("smg_spbu", "SPBU Pandanaran", PoiCategory.FUEL, "Jl. Pandanaran No. 82, Semarang", -6.9875, 110.4150, "semarang_kota")
+            OfflinePoi("smg_spbu", "SPBU Pandanaran", PoiCategory.FUEL, "Jl. Pandanaran No. 82, Semarang", -6.9875, 110.4150, "semarang_kota"),
+            OfflinePoi("smg_masjid", "Masjid Agung Jawa Tengah", PoiCategory.MOSQUE, "Jl. Gajah Raya, Semarang", -6.9834, 110.4452, "semarang_kota"),
+            OfflinePoi("smg_kuliner", "Kuliner Simpang Lima", PoiCategory.FOOD, "Jl. Pahlawan, Semarang", -6.9912, 110.4235, "semarang_kota")
         )
     )
 
@@ -584,7 +613,9 @@ object OfflineCityPackCatalog {
             OfflinePoi("jog_malioboro", "Teras Malioboro", PoiCategory.MALL, "Jl. Malioboro, Yogyakarta", -7.7926, 110.3658, "yogyakarta_kota"),
             OfflinePoi("jog_tugu", "Tugu Yogyakarta", PoiCategory.LANDMARK, "Jl. Jend. Sudirman, Yogyakarta", -7.7829, 110.3670, "yogyakarta_kota"),
             OfflinePoi("jog_stasiun", "Stasiun Tugu Yogyakarta", PoiCategory.STATION, "Jl. Pasar Kembang, Yogyakarta", -7.7892, 110.3635, "yogyakarta_kota"),
-            OfflinePoi("jog_spbu", "SPBU Lempuyangan", PoiCategory.FUEL, "Jl. Kompol Bambang Suprapto", -7.7905, 110.3752, "yogyakarta_kota")
+            OfflinePoi("jog_spbu", "SPBU Lempuyangan", PoiCategory.FUEL, "Jl. Kompol Bambang Suprapto", -7.7905, 110.3752, "yogyakarta_kota"),
+            OfflinePoi("jog_masjid", "Masjid Gedhe Kauman", PoiCategory.MOSQUE, "Alun-Alun Barat, Yogyakarta", -7.8038, 110.3623, "yogyakarta_kota"),
+            OfflinePoi("jog_gudeg", "Sentra Gudeg Wijilan", PoiCategory.FOOD, "Jl. Wijilan, Yogyakarta", -7.8045, 110.3669, "yogyakarta_kota")
         )
     )
 
@@ -604,7 +635,8 @@ object OfflineCityPackCatalog {
             OfflinePoi("mlg_tugu", "Alun-Alun Tugu Malang", PoiCategory.LANDMARK, "Jl. Tugu No. 1, Malang", -7.9778, 112.6339, "malang_kota"),
             OfflinePoi("mlg_kayu", "Kayutangan Heritage", PoiCategory.FOOD, "Jl. Basuki Rahmat, Malang", -7.9795, 112.6305, "malang_kota"),
             OfflinePoi("mlg_stasiun", "Stasiun Malang Kota", PoiCategory.STATION, "Jl. Trunojoyo No. 10, Malang", -7.9774, 112.6371, "malang_kota"),
-            OfflinePoi("mlg_spbu", "SPBU Rampal", PoiCategory.FUEL, "Jl. Panglima Sudirman, Malang", -7.9750, 112.6410, "malang_kota")
+            OfflinePoi("mlg_spbu", "SPBU Rampal", PoiCategory.FUEL, "Jl. Panglima Sudirman, Malang", -7.9750, 112.6410, "malang_kota"),
+            OfflinePoi("mlg_masjid", "Masjid Agung Jami' Malang", PoiCategory.MOSQUE, "Jl. Merdeka Barat No. 3, Malang", -7.9825, 112.6300, "malang_kota")
         )
     )
 
@@ -624,7 +656,9 @@ object OfflineCityPackCatalog {
             OfflinePoi("dps_renon", "Monumen Bajra Sandhi", PoiCategory.LANDMARK, "Jl. Raya Puputan Renon, Denpasar", -8.6717, 115.2339, "bali_denpasar"),
             OfflinePoi("dps_kuta", "Beachwalk Kuta Bali", PoiCategory.MALL, "Jl. Pantai Kuta, Badung", -8.7155, 115.1695, "bali_denpasar"),
             OfflinePoi("dps_sunset", "Simpang Sunset Road", PoiCategory.LANDMARK, "Jl. Sunset Road, Kuta", -8.7045, 115.1820, "bali_denpasar"),
-            OfflinePoi("dps_spbu", "SPBU Bypass Ngurah Rai", PoiCategory.FUEL, "Jl. Bypass Ngurah Rai, Denpasar", -8.6980, 115.2410, "bali_denpasar")
+            OfflinePoi("dps_spbu", "SPBU Bypass Ngurah Rai", PoiCategory.FUEL, "Jl. Bypass Ngurah Rai, Denpasar", -8.6980, 115.2410, "bali_denpasar"),
+            OfflinePoi("dps_masjid", "Masjid Agung Sudirman", PoiCategory.MOSQUE, "Jl. PB Sudirman, Denpasar", -8.6682, 115.2190, "bali_denpasar"),
+            OfflinePoi("dps_food", "Kuliner Renon Denpasar", PoiCategory.FOOD, "Jl. Puputan Renon, Denpasar", -8.6730, 115.2280, "bali_denpasar")
         )
     )
 
@@ -644,7 +678,9 @@ object OfflineCityPackCatalog {
             OfflinePoi("mdn_merdeka", "Lapangan Merdeka", PoiCategory.LANDMARK, "Jl. Balai Kota, Medan", 3.5912, 98.6775, "medan_kota"),
             OfflinePoi("mdn_maimun", "Istana Maimun", PoiCategory.LANDMARK, "Jl. Brigjen Katamso No. 66, Medan", 3.5752, 98.6838, "medan_kota"),
             OfflinePoi("mdn_stasiun", "Stasiun Besar Medan", PoiCategory.STATION, "Jl. Stasiun Kereta Api, Medan", 3.5905, 98.6805, "medan_kota"),
-            OfflinePoi("mdn_spbu", "SPBU Putri Hijau", PoiCategory.FUEL, "Jl. Putri Hijau, Medan", 3.5955, 98.6762, "medan_kota")
+            OfflinePoi("mdn_spbu", "SPBU Putri Hijau", PoiCategory.FUEL, "Jl. Putri Hijau, Medan", 3.5955, 98.6762, "medan_kota"),
+            OfflinePoi("mdn_masjid", "Masjid Raya Al-Mashun", PoiCategory.MOSQUE, "Jl. Sisingamangaraja, Medan", 3.5754, 98.6865, "medan_kota"),
+            OfflinePoi("mdn_food", "Merdeka Walk Kuliner", PoiCategory.FOOD, "Jl. Balai Kota, Medan", 3.5918, 98.6780, "medan_kota")
         )
     )
 
@@ -664,7 +700,9 @@ object OfflineCityPackCatalog {
             OfflinePoi("plm_ampera", "Jembatan Ampera", PoiCategory.LANDMARK, "Jl. Lintas Sumatera, Palembang", -2.9917, 104.7634, "palembang_kota"),
             OfflinePoi("plm_bkb", "Benteng Kuto Besak", PoiCategory.LANDMARK, "Jl. Sultan Mahmud Badaruddin II", -2.9910, 104.7595, "palembang_kota"),
             OfflinePoi("plm_mall", "Palembang Icon Mall", PoiCategory.MALL, "Jl. POM IX, Palembang", -2.9768, 104.7425, "palembang_kota"),
-            OfflinePoi("plm_spbu", "SPBU Sudirman Palembang", PoiCategory.FUEL, "Jl. Jend. Sudirman, Palembang", -2.9740, 104.7540, "palembang_kota")
+            OfflinePoi("plm_spbu", "SPBU Sudirman Palembang", PoiCategory.FUEL, "Jl. Jend. Sudirman, Palembang", -2.9740, 104.7540, "palembang_kota"),
+            OfflinePoi("plm_masjid", "Masjid Agung Palembang", PoiCategory.MOSQUE, "Jl. Jend. Sudirman, Palembang", -2.9879, 104.7600, "palembang_kota"),
+            OfflinePoi("plm_food", "Pempek Vico Sudirman", PoiCategory.FOOD, "Jl. Letkol Iskandar, Palembang", -2.9835, 104.7555, "palembang_kota")
         )
     )
 
@@ -684,7 +722,9 @@ object OfflineCityPackCatalog {
             OfflinePoi("mks_losari", "Anjungan Pantai Losari", PoiCategory.LANDMARK, "Jl. Penghibur, Makassar", -5.1438, 119.4075, "makassar_kota"),
             OfflinePoi("mks_fort", "Benteng Fort Rotterdam", PoiCategory.LANDMARK, "Jl. Ujung Pandang, Makassar", -5.1342, 119.4055, "makassar_kota"),
             OfflinePoi("mks_mall", "Trans Studio Mall", PoiCategory.MALL, "Jl. Metro Tanjung Bunga, Makassar", -5.1590, 119.3945, "makassar_kota"),
-            OfflinePoi("mks_spbu", "SPBU Pettarani", PoiCategory.FUEL, "Jl. A.P. Pettarani, Makassar", -5.1510, 119.4360, "makassar_kota")
+            OfflinePoi("mks_spbu", "SPBU Pettarani", PoiCategory.FUEL, "Jl. A.P. Pettarani, Makassar", -5.1510, 119.4360, "makassar_kota"),
+            OfflinePoi("mks_masjid", "Masjid Amirul Mukminin", PoiCategory.MOSQUE, "Jl. Penghibur Pantai Losari", -5.1415, 119.4072, "makassar_kota"),
+            OfflinePoi("mks_food", "Coto Nusantara Makassar", PoiCategory.FOOD, "Jl. Nusantara, Makassar", -5.1310, 119.4070, "makassar_kota")
         )
     )
 
@@ -703,7 +743,9 @@ object OfflineCityPackCatalog {
         pois = listOf(
             OfflinePoi("bpn_bekapai", "Taman Bekapai", PoiCategory.LANDMARK, "Jl. Jend. Sudirman, Balikpapan", -1.2750, 116.8358, "balikpapan_kota"),
             OfflinePoi("bpn_bsb", "e-Walk Balikpapan Superblock", PoiCategory.MALL, "Jl. Jend. Sudirman No. 47, Balikpapan", -1.2738, 116.8548, "balikpapan_kota"),
-            OfflinePoi("bpn_spbu", "SPBU MT Haryono", PoiCategory.FUEL, "Jl. MT Haryono, Balikpapan", -1.2490, 116.8610, "balikpapan_kota")
+            OfflinePoi("bpn_spbu", "SPBU MT Haryono", PoiCategory.FUEL, "Jl. MT Haryono, Balikpapan", -1.2490, 116.8610, "balikpapan_kota"),
+            OfflinePoi("bpn_masjid", "Masjid Agung At-Taqwa", PoiCategory.MOSQUE, "Jl. Jend. Sudirman, Balikpapan", -1.2768, 116.8425, "balikpapan_kota"),
+            OfflinePoi("bpn_food", "Kepiting Dandito", PoiCategory.FOOD, "Jl. Marsma R. Iswahyudi, Balikpapan", -1.2705, 116.8650, "balikpapan_kota")
         )
     )
 
@@ -722,7 +764,9 @@ object OfflineCityPackCatalog {
         pois = listOf(
             OfflinePoi("djj_imbi", "Taman Imbi Jayapura", PoiCategory.LANDMARK, "Jl. Ahmad Yani, Jayapura", -2.5385, 140.7055, "jayapura_kota"),
             OfflinePoi("djj_youtefa", "Jembatan Youtefa", PoiCategory.LANDMARK, "Teluk Youtefa, Jayapura", -2.5960, 140.7135, "jayapura_kota"),
-            OfflinePoi("djj_spbu", "SPBU Dok V Jayapura", PoiCategory.FUEL, "Jl. Sam Ratulangi, Jayapura", -2.5320, 140.7120, "jayapura_kota")
+            OfflinePoi("djj_spbu", "SPBU Dok V Jayapura", PoiCategory.FUEL, "Jl. Sam Ratulangi, Jayapura", -2.5320, 140.7120, "jayapura_kota"),
+            OfflinePoi("djj_masjid", "Masjid Raya Baiturrahim", PoiCategory.MOSQUE, "Jl. Koti, Jayapura", -2.5440, 140.7090, "jayapura_kota"),
+            OfflinePoi("djj_food", "Kuliner Pantai Hamadi", PoiCategory.FOOD, "Jl. Pantai Hamadi, Jayapura", -2.5590, 140.7105, "jayapura_kota")
         )
     )
 
@@ -762,6 +806,8 @@ object OfflineCityPackCatalog {
                 builder.addEdge(gridIds[r][c], gridIds[r + 1][c], nsNames[c], rc)
             }
         }
+        // Jalan Tol lingkar luar khusus mobil/bus
+        builder.addEdge(gridIds[0][0], gridIds[0][4], "Jl. Tol Lingkar Kota", RoadClass.HIGHWAY, speedLimitKmh = 95, isTollRoad = true)
         // Gang khusus motor (pintasan antar-blok)
         builder.addEdge(gridIds[1][1], gridIds[2][2], "Gg. Pintas Tengah", RoadClass.ALLEY)
         builder.addEdge(gridIds[2][1], gridIds[3][2], "Gg. Melati Pintas", RoadClass.ALLEY)
@@ -824,14 +870,23 @@ object OfflineCityPackCatalog {
             return id
         }
 
-        fun addEdge(fromId: String, toId: String, roadName: String, roadClass: RoadClass) {
+        fun addEdge(
+            fromId: String,
+            toId: String,
+            roadName: String,
+            roadClass: RoadClass,
+            speedLimitKmh: Int = roadClass.defaultSpeedLimitKmh,
+            isTollRoad: Boolean = false
+        ) {
             edgeCounter++
             edges += MapEdge(
                 id = "${regionId}_e_$edgeCounter",
                 fromId = fromId,
                 toId = toId,
                 roadName = roadName,
-                roadClass = roadClass
+                roadClass = roadClass,
+                speedLimitKmh = speedLimitKmh,
+                isTollRoad = isTollRoad
             )
         }
 

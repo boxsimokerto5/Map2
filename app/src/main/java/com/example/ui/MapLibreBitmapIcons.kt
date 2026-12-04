@@ -445,6 +445,7 @@ private fun createPoiBitmap(category: PoiCategory): Bitmap {
         PoiCategory.STATION -> Color.parseColor("#3B82F6")
         PoiCategory.PARKING -> Color.parseColor("#0EA5E9")
         PoiCategory.FOOD -> Color.parseColor("#F97316")
+        PoiCategory.MOSQUE -> Color.parseColor("#14B8A6")
         PoiCategory.HOME_WORK -> Color.parseColor("#10B981")
         PoiCategory.LANDMARK -> Color.parseColor("#FF7A2F")
     }
@@ -455,6 +456,7 @@ private fun createPoiBitmap(category: PoiCategory): Bitmap {
         PoiCategory.STATION -> "ST"
         PoiCategory.PARKING -> "P"
         PoiCategory.FOOD -> "K"
+        PoiCategory.MOSQUE -> "MSJ"
         PoiCategory.HOME_WORK -> "★"
         PoiCategory.LANDMARK -> "●"
     }

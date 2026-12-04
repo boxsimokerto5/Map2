@@ -26,6 +26,7 @@ enum class PoiCategory(val label: String) {
     HOSPITAL("Rumah Sakit"),
     PARKING("Parkir"),
     FOOD("Kuliner"),
+    MOSQUE("Masjid"),
     HOME_WORK("Favorit")
 }
 
@@ -43,9 +44,9 @@ enum class VehicleAvatar(
     val shortLabel: String,
     val routeNote: String
 ) {
-    BUS("Bus Oranye", "Bus", "Hanya jalan tol & arteri lebar • bebas jalan sempit/gang"),
-    CAR("3D Mobil", "Mobil", "Jalan tol, arteri & jalan kota • tidak masuk gang motor"),
-    MOTOR("3D Motor", "Motor", "Semua jalan + jalur pintas gang sempit khusus motor"),
+    BUS("Bus Oranye", "Bus", "Tol & arteri lebar • bebas gang sempit (opsi bebas tol tersedia)"),
+    CAR("3D Mobil", "Mobil", "Tol, arteri & jalan kota • tidak masuk gang motor"),
+    MOTOR("3D Motor", "Motor", "Otomatis bebas tol & layang mobil • akses gang pintas motor"),
     ARROW("Panah 3D", "Panah", "Panah oranye bersinar • ikuti akses jalur mobil")
 }
 
@@ -68,6 +69,9 @@ data class MapNode(
     val lon: Double
 )
 
+internal val TOLL_OR_FLYOVER_ROAD_REGEX =
+    Regex("""(?i)\b(jalan\s+tol|tol|jlnt|jalan\s+layang|flyover|motorway)\b""")
+
 data class MapEdge(
     val id: String,
     val fromId: String,
@@ -78,12 +82,22 @@ data class MapEdge(
     val isOneWay: Boolean = false,
     val allowsBus: Boolean = roadClass.allowsBus,
     val allowsCar: Boolean = roadClass.allowsCar,
-    val allowsMotor: Boolean = roadClass.allowsMotor
+    val allowsMotor: Boolean = roadClass.allowsMotor,
+    val isTollRoad: Boolean = false
 ) {
-    fun isPassableBy(avatar: VehicleAvatar): Boolean = when (avatar) {
-        VehicleAvatar.BUS -> allowsBus
-        VehicleAvatar.CAR, VehicleAvatar.ARROW -> allowsCar
-        VehicleAvatar.MOTOR -> allowsMotor
+    fun isTollOrFlyoverEdge(): Boolean = isTollRoad || TOLL_OR_FLYOVER_ROAD_REGEX.containsMatchIn(roadName)
+
+    fun isPassableBy(avatar: VehicleAvatar, avoidTolls: Boolean = false): Boolean {
+        val basePassable = when (avatar) {
+            VehicleAvatar.BUS -> allowsBus
+            VehicleAvatar.CAR, VehicleAvatar.ARROW -> allowsCar
+            VehicleAvatar.MOTOR -> allowsMotor
+        }
+        if (!basePassable) return false
+        if ((avatar == VehicleAvatar.MOTOR || avoidTolls) && isTollOrFlyoverEdge()) {
+            return false
+        }
+        return true
     }
 }
 
@@ -183,6 +197,8 @@ data class ComputedRoute(
     val isAlternate: Boolean = false,
     val accessSummary: String = "Jalur Mobil",
     val usesAlleyShortcut: Boolean = false,
+    val usesTollRoad: Boolean = false,
+    val tollRoadNames: List<String> = emptyList(),
     val stopEtas: List<RouteStopEta> = emptyList(),
     val routeHazards: List<RouteHazardSummary> = emptyList()
 )

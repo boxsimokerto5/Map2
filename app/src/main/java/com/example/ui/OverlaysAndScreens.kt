@@ -48,11 +48,14 @@ import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.LocalPolice
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -103,6 +106,8 @@ import com.example.data.local.HazardReportEntity
 import com.example.data.local.RecentSearchEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TripHistoryEntity
+import com.example.map.AlongRouteCandidate
+import com.example.map.AlongRouteCategory
 import com.example.map.GeoMath
 import com.example.map.HazardType
 import com.example.map.HybridSearchResult
@@ -136,6 +141,10 @@ fun SearchDestinationOverlay(
     onSelectRecentSearch: (RecentSearchEntity) -> Unit = {},
     onDeleteRecentSearch: (String) -> Unit = {},
     onClearRecentSearches: () -> Unit = {},
+    onVoiceSearchClick: () -> Unit = {},
+    onToggleAlongRouteMode: (Boolean) -> Unit = {},
+    onSelectAlongRouteCategory: (AlongRouteCategory) -> Unit = {},
+    onSelectAlongRouteCandidate: (AlongRouteCandidate) -> Unit = {},
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -144,11 +153,12 @@ fun SearchDestinationOverlay(
         "ALL" to "Semua",
         PoiCategory.HOME_WORK.name to "Rumah/Kantor",
         PoiCategory.FUEL.name to "SPBU",
+        PoiCategory.MOSQUE.name to "Masjid",
+        PoiCategory.FOOD.name to "Kuliner",
         PoiCategory.MALL.name to "Belanja",
         PoiCategory.STATION.name to "Stasiun",
         PoiCategory.LANDMARK.name to "Landmark",
-        PoiCategory.HOSPITAL.name to "Rumah Sakit",
-        PoiCategory.FOOD.name to "Kuliner"
+        PoiCategory.HOSPITAL.name to "Rumah Sakit"
     )
 
     val currentHome = remember(state.savedPlaces, state.activePack.regionId) {
@@ -249,9 +259,23 @@ fun SearchDestinationOverlay(
                     },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
-                        if (state.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onQueryChange("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Hapus teks")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (state.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onQueryChange("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Hapus teks")
+                                }
+                            }
+                            IconButton(
+                                onClick = onVoiceSearchClick,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("search_voice_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "Pencarian suara",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     },
@@ -440,6 +464,238 @@ fun SearchDestinationOverlay(
                 Spacer(Modifier.height(6.dp))
             }
 
+            if (state.selectedRoute != null && state.pickingShortcutTag == null && !state.isPickingWaypoint) {
+                Surface(
+                    onClick = { onToggleAlongRouteMode(!state.isAlongRouteSearch) },
+                    color = if (state.isAlongRouteSearch) {
+                        NeonMint.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.isAlongRouteSearch) NeonMint else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("along_route_mode_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Route,
+                            contentDescription = null,
+                            tint = if (state.isAlongRouteSearch) NeonMint else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cari di Sepanjang Rute Aktif",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "SPBU, masjid, atau tempat makan terdekat searah ke ${state.selectedRoute?.destinationName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = if (state.isAlongRouteSearch) "Aktif" else "Buka",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.isAlongRouteSearch) NeonMint else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            if (state.isAlongRouteSearch && state.selectedRoute != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AlongRouteCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = state.alongRouteCategory == cat,
+                            onClick = { onSelectAlongRouteCategory(cat) },
+                            modifier = Modifier.testTag("along_route_cat_${cat.name.lowercase()}"),
+                            label = {
+                                Text(
+                                    text = cat.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
+                    }
+                }
+
+                if (state.isSearchingAlongRoute) {
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = NeonMint
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                if (state.alongRouteResults.isEmpty() && !state.isSearchingAlongRoute) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Route,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(46.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Belum ada tempat searah di koridor rute",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Coba pilih kategori Semua atau cari alamat lain di atas.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    val unit = state.preferences.distanceUnit
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 14.dp)
+                    ) {
+                        items(state.alongRouteResults, key = { it.id }) { candidate ->
+                            val catAccent = when (candidate.category) {
+                                PoiCategory.FUEL -> AmberAlert
+                                PoiCategory.MOSQUE -> Color(0xFF14B8A6)
+                                PoiCategory.FOOD -> Color(0xFFFB7185)
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                            Surface(
+                                onClick = { onSelectAlongRouteCandidate(candidate) },
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, catAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("along_route_item_${candidate.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .background(catAccent.copy(alpha = 0.16f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = categoryIcon(candidate.category.name),
+                                            contentDescription = candidate.category.label,
+                                            tint = catAccent,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = candidate.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                color = (if (candidate.isOnline) NeonMint else catAccent).copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (candidate.isOnline) "ONLINE" else candidate.category.label.uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.sp,
+                                                    color = if (candidate.isOnline) NeonMint else catAccent,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = candidate.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val aheadText = if (candidate.aheadDistanceMeters <= 80.0) {
+                                            "Tepat di jalur"
+                                        } else {
+                                            "${formatDistanceMeters(candidate.aheadDistanceMeters, unit)} di depan"
+                                        }
+                                        val detourText = if (candidate.detourMeters <= 60.0) {
+                                            "searah langsung"
+                                        } else {
+                                            "belok +${formatDistanceMeters(candidate.detourMeters, unit)}"
+                                        }
+                                        Text(
+                                            text = "$aheadText • $detourText",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = catAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        color = NeonMint.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.65f))
+                                    ) {
+                                        Text(
+                                            text = "Singgah",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NeonMint,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1067,6 +1323,7 @@ fun SearchDestinationOverlay(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -1488,6 +1745,7 @@ private fun categoryIcon(category: String): ImageVector = when (category) {
     PoiCategory.HOSPITAL.name -> Icons.Rounded.LocalHospital
     PoiCategory.PARKING.name -> Icons.Rounded.LocalParking
     PoiCategory.FOOD.name -> Icons.Rounded.Restaurant
+    PoiCategory.MOSQUE.name -> Icons.Rounded.Mosque
     else -> Icons.Rounded.Place
 }
 

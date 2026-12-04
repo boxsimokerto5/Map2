@@ -16,6 +16,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,6 +59,7 @@ import org.maplibre.geojson.Polygon
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 private const val SRC_OFFLINE_ZONES = "veloway-offline-zones-src"
 private const val SRC_OFFLINE_ROADS = "veloway-offline-roads-src"
@@ -144,6 +146,8 @@ fun MapLibreVectorMap(
     showStreetLabels: Boolean = true,
     show3DBuildings: Boolean = true,
     isInPipMode: Boolean = false,
+    topOverlayPaddingDp: Float = 0f,
+    bottomOverlayPaddingDp: Float = 0f,
     onDirectCameraGesture: (lat: Double, lon: Double, zoomFactor: Float, bearingDeg: Float, pitchDeg: Float) -> Unit,
     onPoiTapped: (OfflinePoi) -> Unit,
     onHazardTapped: (HazardReportEntity) -> Unit,
@@ -154,6 +158,7 @@ fun MapLibreVectorMap(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     remember { MapLibre.getInstance(context) }
@@ -183,11 +188,14 @@ fun MapLibreVectorMap(
     val latestOnLongPress by rememberUpdatedState(onMapLongPress)
     val latestOnTapDismiss by rememberUpdatedState(onMapTapDismiss)
     val latestIsInPipMode by rememberUpdatedState(isInPipMode)
+    val latestTopOverlayDp = rememberUpdatedState(topOverlayPaddingDp)
+    val latestBottomOverlayDp = rememberUpdatedState(bottomOverlayPaddingDp)
 
     var isUserDragging by remember { mutableStateOf(false) }
     var isProgrammaticMove by remember { mutableStateOf(false) }
     var isFlyInAnimating by remember { mutableStateOf(false) }
     var lastAppliedTopPad by remember { mutableStateOf(-1) }
+    var lastAppliedBottomPad by remember { mutableStateOf(-1) }
     var viewHeightPx by remember { mutableStateOf(0) }
 
     val visiblePois = remember(pack.pois, hiddenPoiCategories) {
@@ -290,12 +298,24 @@ fun MapLibreVectorMap(
         val map = mapRef ?: return@LaunchedEffect
         var lastAnimatedFocusNonce = latestCamera.focusNonce
         snapshotFlow {
+            val rawTopPx = (latestTopOverlayDp.value * density.density).roundToInt().coerceAtLeast(0)
+            val rawBottomPx = (latestBottomOverlayDp.value * density.density).roundToInt().coerceAtLeast(0)
+            val maxPad = (viewHeightPx * 0.65f).toInt().coerceAtLeast(0)
+            val totalPad = rawTopPx + rawBottomPx
+            val pads = if (viewHeightPx > 0 && totalPad > maxPad && totalPad > 0) {
+                val scale = maxPad.toFloat() / totalPad.toFloat()
+                (rawTopPx * scale).toInt() to (rawBottomPx * scale).toInt()
+            } else if (viewHeightPx > 0) {
+                rawTopPx to rawBottomPx
+            } else {
+                0 to 0
+            }
             Triple(
                 camera,
                 Triple(vehiclePosition, vehicleBearingDeg, vehicleAvatar),
-                styleLoadedVersion
+                Triple(styleLoadedVersion, pads.first, pads.second)
             )
-        }.collect { (cam, vehicleState, _) ->
+        }.collect { (cam, vehicleState, padState) ->
             val style = map.style
             if (style != null && style.isFullyLoaded) {
                 val (vPos, vBearing, vAvatar) = vehicleState
@@ -315,10 +335,14 @@ fun MapLibreVectorMap(
                 return@collect
             }
 
-            if (lastAppliedTopPad != 0) {
-                lastAppliedTopPad = 0
+            val (_, padTop, padBottom) = padState
+            val prevBottomPad = lastAppliedBottomPad
+            val paddingChanged = lastAppliedTopPad != padTop || lastAppliedBottomPad != padBottom
+            if (paddingChanged) {
+                lastAppliedTopPad = padTop
+                lastAppliedBottomPad = padBottom
                 @Suppress("DEPRECATION")
-                map.setPadding(0, 0, 0, 0)
+                map.setPadding(0, padTop, 0, padBottom)
             }
 
             val current = map.cameraPosition
@@ -330,6 +354,7 @@ fun MapLibreVectorMap(
             val distM = GeoMath.haversineMeters(LatLon(curLat, curLon), LatLon(cam.centerLat, cam.centerLon))
 
             val needsUpdate = focusRequested ||
+                paddingChanged ||
                 distM > 0.12 ||
                 abs(current.zoom - targetZoom) > 0.008 ||
                 abs(GeoMath.shortestAngleDelta(current.bearing.toFloat(), targetBearing.toFloat())) > 0.35f ||
@@ -343,13 +368,14 @@ fun MapLibreVectorMap(
                     .tilt(targetTilt)
                     .build()
                 val shouldAnimateSwoop = focusRequested ||
+                    (paddingChanged && prevBottomPad >= 0 && abs(prevBottomPad - padBottom) > 24) ||
                     distM > 160.0 ||
                     abs(current.tilt - targetTilt) > 8.0 ||
                     abs(current.zoom - targetZoom) > 0.45
                 isProgrammaticMove = true
                 if (shouldAnimateSwoop) {
                     isFlyInAnimating = true
-                    val animDurationMs = if (focusRequested) 620 else 420
+                    val animDurationMs = if (focusRequested) 620 else 380
                     map.animateCamera(
                         CameraUpdateFactory.newCameraPosition(nextCam),
                         animDurationMs,

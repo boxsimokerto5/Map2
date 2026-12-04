@@ -22,11 +22,13 @@ object OfflineRouter {
     fun findNearestNode(
         pack: OfflineCityVectorPack,
         target: LatLon,
-        vehicleAvatar: VehicleAvatar = VehicleAvatar.CAR
+        vehicleAvatar: VehicleAvatar = VehicleAvatar.CAR,
+        avoidTolls: Boolean = false
     ): MapNode? {
+        val effectiveAvoidTolls = avoidTolls || vehicleAvatar == VehicleAvatar.MOTOR
         val eligibleIds = pack.edges
             .asSequence()
-            .filter { it.isPassableBy(vehicleAvatar) }
+            .filter { it.isPassableBy(vehicleAvatar, effectiveAvoidTolls) }
             .flatMap { sequenceOf(it.fromId, it.toId) }
             .toHashSet()
         return pack.nodes
@@ -43,10 +45,18 @@ object OfflineRouter {
         destinationAddress: String,
         hazards: List<HazardReportEntity>,
         avoidHazards: Boolean,
-        vehicleAvatar: VehicleAvatar = VehicleAvatar.CAR
+        vehicleAvatar: VehicleAvatar = VehicleAvatar.CAR,
+        avoidTolls: Boolean = false
     ): List<ComputedRoute> {
-        val adj = buildAdjacency(pack, vehicleAvatar)
-        val routableNodes = pack.nodes.filter { adj[it.id]?.isNotEmpty() == true }
+        val effectiveAvoidTolls = avoidTolls || vehicleAvatar == VehicleAvatar.MOTOR
+        var appliedAvoidTolls = effectiveAvoidTolls
+        var adj = buildAdjacency(pack, vehicleAvatar, appliedAvoidTolls)
+        var routableNodes = pack.nodes.filter { adj[it.id]?.isNotEmpty() == true }
+        if (routableNodes.isEmpty() && appliedAvoidTolls) {
+            appliedAvoidTolls = false
+            adj = buildAdjacency(pack, vehicleAvatar, false)
+            routableNodes = pack.nodes.filter { adj[it.id]?.isNotEmpty() == true }
+        }
         if (routableNodes.isEmpty()) return emptyList()
 
         val startNode = routableNodes.minByOrNull { GeoMath.haversineMeters(origin, LatLon(it.lat, it.lon)) }
@@ -58,7 +68,7 @@ object OfflineRouter {
             val directDist = GeoMath.haversineMeters(origin, destination)
             if (directDist < 25.0) return emptyList()
             val roadName = pack.edges.firstOrNull {
-                it.isPassableBy(vehicleAvatar) && (it.fromId == startNode.id || it.toId == startNode.id)
+                it.isPassableBy(vehicleAvatar, appliedAvoidTolls) && (it.fromId == startNode.id || it.toId == startNode.id)
             }?.roadName ?: "Jalan Utama"
             val duration = (directDist / 8.0).roundToInt().coerceAtLeast(15)
             val directPolyline = listOf(origin, destination)
@@ -78,8 +88,10 @@ object OfflineRouter {
                     totalDistanceMeters = directDist,
                     estimatedDurationSeconds = duration,
                     avoidsHazardCount = avoidedDirect,
-                    accessSummary = accessSummaryFor(vehicleAvatar, usesAlley = false),
+                    accessSummary = accessSummaryFor(vehicleAvatar, usesAlley = false, avoidTolls = appliedAvoidTolls, usesTollRoad = false),
                     usesAlleyShortcut = false,
+                    usesTollRoad = false,
+                    tollRoadNames = emptyList(),
                     stopEtas = listOf(
                         RouteStopEta(
                             stopOrder = 1,
@@ -98,7 +110,7 @@ object OfflineRouter {
             )
         }
 
-        val primary = computeAStarRoute(
+        var primary = computeAStarRoute(
             id = "route_primary",
             label = "Rute Tercepat",
             pack = pack,
@@ -112,12 +124,39 @@ object OfflineRouter {
             hazards = hazards,
             avoidHazards = avoidHazards,
             vehicleAvatar = vehicleAvatar,
+            avoidTolls = appliedAvoidTolls,
             penalizedEdgeIds = emptySet(),
             isAlternate = false
-        ) ?: return emptyList()
+        )
+        if (primary == null && appliedAvoidTolls) {
+            appliedAvoidTolls = false
+            adj = buildAdjacency(pack, vehicleAvatar, false)
+            val fallbackNodes = pack.nodes.filter { adj[it.id]?.isNotEmpty() == true }
+            val fbStart = fallbackNodes.minByOrNull { GeoMath.haversineMeters(origin, LatLon(it.lat, it.lon)) } ?: startNode
+            val fbEnd = fallbackNodes.minByOrNull { GeoMath.haversineMeters(destination, LatLon(it.lat, it.lon)) } ?: endNode
+            primary = computeAStarRoute(
+                id = "route_primary",
+                label = "Rute Tercepat",
+                pack = pack,
+                adj = adj,
+                startNode = fbStart,
+                endNode = fbEnd,
+                origin = origin,
+                destination = destination,
+                destinationName = destinationName,
+                destinationAddress = destinationAddress,
+                hazards = hazards,
+                avoidHazards = avoidHazards,
+                vehicleAvatar = vehicleAvatar,
+                avoidTolls = false,
+                penalizedEdgeIds = emptySet(),
+                isAlternate = false
+            )
+        }
+        val resolvedPrimary = primary ?: return emptyList()
 
         // Attempt an alternate route by penalizing the middle edges of primary
-        val midEdges = primary.steps
+        val midEdges = resolvedPrimary.steps
             .drop(1)
             .dropLast(1)
             .mapNotNull { step ->
@@ -140,14 +179,15 @@ object OfflineRouter {
                 hazards = hazards,
                 avoidHazards = avoidHazards,
                 vehicleAvatar = vehicleAvatar,
+                avoidTolls = appliedAvoidTolls,
                 penalizedEdgeIds = midEdges,
                 isAlternate = true
             )?.takeIf { candidate ->
-                candidate.polyline != primary.polyline
+                candidate.polyline != resolvedPrimary.polyline
             }
         } else null
 
-        return listOfNotNull(primary, alternate)
+        return listOfNotNull(resolvedPrimary, alternate)
     }
 
     fun findMultiStopRoutes(
@@ -159,7 +199,8 @@ object OfflineRouter {
         destinationAddress: String,
         hazards: List<HazardReportEntity>,
         avoidHazards: Boolean,
-        vehicleAvatar: VehicleAvatar = VehicleAvatar.CAR
+        vehicleAvatar: VehicleAvatar = VehicleAvatar.CAR,
+        avoidTolls: Boolean = false
     ): List<ComputedRoute> {
         if (waypoints.isEmpty()) {
             return findRoutes(
@@ -170,7 +211,8 @@ object OfflineRouter {
                 destinationAddress = destinationAddress,
                 hazards = hazards,
                 avoidHazards = avoidHazards,
-                vehicleAvatar = vehicleAvatar
+                vehicleAvatar = vehicleAvatar,
+                avoidTolls = avoidTolls
             )
         }
 
@@ -188,7 +230,8 @@ object OfflineRouter {
                 destinationAddress = targetAddresses[i],
                 hazards = hazards,
                 avoidHazards = avoidHazards,
-                vehicleAvatar = vehicleAvatar
+                vehicleAvatar = vehicleAvatar,
+                avoidTolls = avoidTolls
             )
             if (legRoutes.isEmpty()) return emptyList()
             legOptions += legRoutes
@@ -302,6 +345,8 @@ object OfflineRouter {
         val routeHazards = detectHazardsAlongPolyline(combinedPolyline, hazards)
         val avoided = (hazards.size - routeHazards.size).coerceAtLeast(0)
         val usesAlley = legRoutes.any { it.usesAlleyShortcut }
+        val usesToll = legRoutes.any { it.usesTollRoad }
+        val tollNames = legRoutes.flatMap { it.tollRoadNames }.distinct()
 
         var cumDist = 0.0
         var cumDur = 0
@@ -336,6 +381,8 @@ object OfflineRouter {
             isAlternate = isAlternate,
             accessSummary = "${legRoutes.first().accessSummary} • ${waypoints.size} singgah",
             usesAlleyShortcut = usesAlley,
+            usesTollRoad = usesToll,
+            tollRoadNames = tollNames,
             stopEtas = stopEtas,
             routeHazards = routeHazards
         )
@@ -343,12 +390,13 @@ object OfflineRouter {
 
     private fun buildAdjacency(
         pack: OfflineCityVectorPack,
-        vehicleAvatar: VehicleAvatar
+        vehicleAvatar: VehicleAvatar,
+        avoidTolls: Boolean
     ): Map<String, List<AdjEdge>> {
         val map = mutableMapOf<String, MutableList<AdjEdge>>()
         val nodeMap = pack.nodeMap
         for (edge in pack.edges) {
-            if (!edge.isPassableBy(vehicleAvatar)) continue
+            if (!edge.isPassableBy(vehicleAvatar, avoidTolls)) continue
             val a = nodeMap[edge.fromId] ?: continue
             val b = nodeMap[edge.toId] ?: continue
             val dist = GeoMath.haversineMeters(LatLon(a.lat, a.lon), LatLon(b.lat, b.lon))
@@ -374,6 +422,7 @@ object OfflineRouter {
         hazards: List<HazardReportEntity>,
         avoidHazards: Boolean,
         vehicleAvatar: VehicleAvatar,
+        avoidTolls: Boolean,
         penalizedEdgeIds: Set<String>,
         isAlternate: Boolean
     ): ComputedRoute? {
@@ -403,6 +452,7 @@ object OfflineRouter {
                     destinationAddress = destinationAddress,
                     hazards = hazards,
                     vehicleAvatar = vehicleAvatar,
+                    avoidTolls = avoidTolls,
                     isAlternate = isAlternate
                 )
             }
@@ -411,7 +461,7 @@ object OfflineRouter {
             val neighbors = adj[current.nodeId].orEmpty()
             for (next in neighbors) {
                 if (next.toNode.id in closed) continue
-                if (!next.edge.isPassableBy(vehicleAvatar)) continue
+                if (!next.edge.isPassableBy(vehicleAvatar, avoidTolls)) continue
                 val speedMps = (next.edge.speedLimitKmh * 0.72) / 3.6
                 var travelSeconds = next.distanceMeters / speedMps.coerceAtLeast(4.0)
 
@@ -481,6 +531,7 @@ object OfflineRouter {
         destinationAddress: String,
         hazards: List<HazardReportEntity>,
         vehicleAvatar: VehicleAvatar,
+        avoidTolls: Boolean,
         isAlternate: Boolean
     ): ComputedRoute {
         val nodeChain = mutableListOf<MapNode>()
@@ -579,6 +630,8 @@ object OfflineRouter {
         }
 
         val usesAlleyShortcut = edgeChain.any { it.roadClass == RoadClass.ALLEY }
+        val tollNames = edgeChain.filter { it.isTollOrFlyoverEdge() }.map { it.roadName }.distinct()
+        val usesTollRoad = tollNames.isNotEmpty()
         val durationSec = totalDurationSec.roundToInt().coerceAtLeast(30)
         val finalTarget = polyline.lastOrNull() ?: destination
         return ComputedRoute(
@@ -592,8 +645,10 @@ object OfflineRouter {
             estimatedDurationSeconds = durationSec,
             avoidsHazardCount = avoidedHazards,
             isAlternate = isAlternate,
-            accessSummary = accessSummaryFor(vehicleAvatar, usesAlleyShortcut),
+            accessSummary = accessSummaryFor(vehicleAvatar, usesAlleyShortcut, avoidTolls, usesTollRoad),
             usesAlleyShortcut = usesAlleyShortcut,
+            usesTollRoad = usesTollRoad,
+            tollRoadNames = tollNames,
             stopEtas = listOf(
                 RouteStopEta(
                     stopOrder = 1,
@@ -658,13 +713,26 @@ object OfflineRouter {
         return detected.sortedBy { it.distanceAlongRouteMeters }
     }
 
-    private fun accessSummaryFor(avatar: VehicleAvatar, usesAlley: Boolean): String = when (avatar) {
-        VehicleAvatar.BUS -> "Khusus Jalur Bus • Tol & Jalan Utama"
-        VehicleAvatar.CAR, VehicleAvatar.ARROW -> "Jalur Mobil • Bebas Gang Sempit"
+    internal fun accessSummaryFor(
+        avatar: VehicleAvatar,
+        usesAlley: Boolean,
+        avoidTolls: Boolean = false,
+        usesTollRoad: Boolean = false
+    ): String = when (avatar) {
+        VehicleAvatar.BUS -> when {
+            usesTollRoad -> "Jalur Bus • Via Jalan Tol"
+            avoidTolls -> "Jalur Bus • Bebas Tol"
+            else -> "Khusus Jalur Bus • Jalan Utama"
+        }
+        VehicleAvatar.CAR, VehicleAvatar.ARROW -> when {
+            usesTollRoad -> "Jalur Mobil • Via Jalan Tol"
+            avoidTolls -> "Jalur Mobil • Bebas Tol"
+            else -> "Jalur Mobil • Bebas Gang Sempit"
+        }
         VehicleAvatar.MOTOR -> if (usesAlley) {
-            "Jalur Motor • Lewat Pintasan Gang"
+            "Rute Motor • Bebas Tol & Pintas Gang"
         } else {
-            "Jalur Motor • Semua Akses Jalan"
+            "Rute Motor • Bebas Tol & Layang"
         }
     }
 

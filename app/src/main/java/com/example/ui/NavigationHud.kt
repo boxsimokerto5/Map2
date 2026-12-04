@@ -61,10 +61,13 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -73,6 +76,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Straight
+import androidx.compose.material.icons.rounded.Toll
 import androidx.compose.material.icons.rounded.TurnLeft
 import androidx.compose.material.icons.rounded.TurnRight
 import androidx.compose.material.icons.rounded.TurnSharpLeft
@@ -120,6 +124,7 @@ import com.example.R
 import com.example.data.local.DistanceUnit
 import com.example.data.local.HazardReportEntity
 import com.example.data.local.SavedPlaceEntity
+import com.example.map.AlongRouteCategory
 import com.example.map.ComputedRoute
 import com.example.map.GeoMath
 import com.example.map.HazardType
@@ -156,6 +161,9 @@ fun NavigationHudOverlay(
     onSelectQuickPlace: (SavedPlaceEntity) -> Unit,
     onSelectRouteOption: (Int) -> Unit,
     onToggleAvoidHazards: () -> Unit,
+    onToggleAvoidTolls: () -> Unit = {},
+    onVoiceSearchClick: () -> Unit = {},
+    onOpenAlongRouteSearch: (AlongRouteCategory) -> Unit = {},
     onSaveRouteDestination: (String?) -> Unit,
     onOpenRouteSteps: () -> Unit,
     onOpenRouteDetails: (RouteSheetTab) -> Unit = { onOpenRouteSteps() },
@@ -236,6 +244,7 @@ fun NavigationHudOverlay(
                         gpsStatus = gpsStatus,
                         onMenuClick = onOpenMenu,
                         onSearchClick = onOpenSearch,
+                        onVoiceSearchClick = onVoiceSearchClick,
                         onGpsStatusClick = onGpsStatusClick,
                         onToggleNightMode = onToggleNightMode,
                         onToggleVoice = onToggleVoice
@@ -376,9 +385,9 @@ fun NavigationHudOverlay(
         val rightBottomPadding = when {
             showInfoCard -> 266.dp
             state.selectedPoiPreview != null && state.navPhase != NavPhase.NAVIGATING -> 186.dp
-            state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 342.dp
-            state.navPhase == NavPhase.ROUTE_PREVIEW -> 288.dp
-            state.navPhase == NavPhase.NAVIGATING -> 132.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 352.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW -> 298.dp
+            state.navPhase == NavPhase.NAVIGATING -> 178.dp
             else -> 152.dp
         }
         Column(
@@ -424,9 +433,8 @@ fun NavigationHudOverlay(
                 }
             }
 
-            // GPS / My Location Info Button (shown in IDLE / ROUTE_PREVIEW; during NAVIGATING top status chip handles this)
-            val showGpsInfoButton = state.navPhase != NavPhase.NAVIGATING &&
-                (state.navPhase == NavPhase.IDLE || (state.isFollowingVehicle && !state.isRouteOverview))
+            // GPS / My Location Info Button (always reachable in IDLE / ROUTE_PREVIEW / ARRIVED; during NAVIGATING top status chip handles this)
+            val showGpsInfoButton = state.navPhase != NavPhase.NAVIGATING
             if (showGpsInfoButton) {
                 val isLocationCardActive = state.activeInfoCard is MapPointInfoCard.MyLocation
                 val gpsAccent = gpsStatusAccentColor(gpsStatus.quality)
@@ -691,11 +699,11 @@ fun NavigationHudOverlay(
         val bottomStartPadding = when {
             showInfoCard -> 266.dp
             showPoiCard -> 184.dp
-            state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 348.dp
-            state.navPhase == NavPhase.ROUTE_PREVIEW -> 292.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW && state.waypoints.isNotEmpty() -> 358.dp
+            state.navPhase == NavPhase.ROUTE_PREVIEW -> 302.dp
             state.navPhase == NavPhase.ARRIVED -> 124.dp
             state.navPhase == NavPhase.IDLE -> 152.dp
-            else -> 132.dp
+            else -> 178.dp
         }
         Column(
             modifier = Modifier
@@ -782,12 +790,15 @@ fun NavigationHudOverlay(
                         vehicleAvatar = state.preferences.vehicleAvatar,
                         distanceUnit = state.preferences.distanceUnit,
                         avoidHazards = state.preferences.avoidHazards,
+                        avoidTolls = state.preferences.avoidTolls,
                         savedPlaces = state.savedPlaces,
                         waypoints = state.waypoints,
                         hasDroppedPin = state.droppedPin != null,
                         onOpenDroppedPinInfo = onOpenDroppedPinInfo,
                         onSelectRoute = onSelectRouteOption,
                         onToggleAvoidHazards = onToggleAvoidHazards,
+                        onToggleAvoidTolls = onToggleAvoidTolls,
+                        onOpenAlongRouteSearch = { onOpenAlongRouteSearch(AlongRouteCategory.ALL) },
                         onSaveDestination = onSaveRouteDestination,
                         onOpenRouteSteps = onOpenRouteSteps,
                         onOpenRouteDetails = onOpenRouteDetails,
@@ -803,7 +814,9 @@ fun NavigationHudOverlay(
                         onStopNavigation = onStopNavigation,
                         onToggleVoice = onToggleVoice,
                         onToggleAutoZoom = onToggleAutoZoom,
-                        onShareEta = { onShareEta(ShareMode.TRIP_ETA) }
+                        onShareEta = { onShareEta(ShareMode.TRIP_ETA) },
+                        onVoiceSearchClick = onVoiceSearchClick,
+                        onOpenAlongRouteSearch = onOpenAlongRouteSearch
                     )
                     NavPhase.ARRIVED -> ArrivedBottomCard(
                         destinationName = state.selectedRoute?.destinationName ?: "Tujuan",
@@ -823,6 +836,7 @@ private fun IdleTopSearchBar(
     gpsStatus: GpsVisualStatus,
     onMenuClick: () -> Unit,
     onSearchClick: () -> Unit,
+    onVoiceSearchClick: () -> Unit,
     onGpsStatusClick: () -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit
@@ -878,6 +892,19 @@ private fun IdleTopSearchBar(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onVoiceSearchClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("idle_voice_search_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Cari alamat dengan suara",
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -2080,12 +2107,15 @@ private fun RoutePreviewBottomSheet(
     vehicleAvatar: VehicleAvatar,
     distanceUnit: DistanceUnit,
     avoidHazards: Boolean,
+    avoidTolls: Boolean,
     savedPlaces: List<SavedPlaceEntity>,
     waypoints: List<WaypointStop>,
     hasDroppedPin: Boolean,
     onOpenDroppedPinInfo: () -> Unit,
     onSelectRoute: (Int) -> Unit,
     onToggleAvoidHazards: () -> Unit,
+    onToggleAvoidTolls: () -> Unit,
+    onOpenAlongRouteSearch: () -> Unit,
     onSaveDestination: (String?) -> Unit,
     onOpenRouteSteps: () -> Unit,
     onOpenRouteDetails: (RouteSheetTab) -> Unit,
@@ -2159,29 +2189,107 @@ private fun RoutePreviewBottomSheet(
                 }
             }
 
-            // Vehicle Route Access Profile Pill
-            Surface(
-                color = vehicleAccent.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, vehicleAccent.copy(alpha = 0.55f)),
-                modifier = Modifier.testTag("route_access_badge")
+            // Vehicle Route Access Profile Pill + Hindari Jalan Tol Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    color = vehicleAccent.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, vehicleAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("route_access_badge")
                 ) {
-                    Icon(
-                        imageVector = vehicleAvatarIcon(vehicleAvatar),
-                        contentDescription = vehicleAvatar.title,
-                        tint = vehicleAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = selected.accessSummary,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = vehicleAvatarIcon(vehicleAvatar),
+                            contentDescription = vehicleAvatar.title,
+                            tint = vehicleAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selected.accessSummary,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                val isMotor = vehicleAvatar == VehicleAvatar.MOTOR
+                val tollPillActive = isMotor || avoidTolls
+                val tollAccent = if (isMotor) NeonMint else AmberAlert
+                Surface(
+                    onClick = onToggleAvoidTolls,
+                    color = if (tollPillActive) tollAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (tollPillActive) tollAccent else MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.testTag("avoid_tolls_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Toll,
+                            contentDescription = "Hindari Jalan Tol",
+                            tint = if (tollPillActive) tollAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = when {
+                                isMotor -> "Bebas Tol"
+                                avoidTolls -> "Hindari Tol ✓"
+                                else -> "Hindari Tol"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (tollPillActive) tollAccent else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            if (selected.usesTollRoad) {
+                Surface(
+                    color = AmberAlert.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, AmberAlert.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("route_toll_warning")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Toll,
+                            contentDescription = null,
+                            tint = AmberAlert,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Berbayar Tol: ${selected.tollRoadNames.take(2).joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -2275,6 +2383,14 @@ private fun RoutePreviewBottomSheet(
                     accent = AmberAlert,
                     tag = "add_waypoint_button",
                     onClick = onOpenWaypointPicker
+                )
+                RouteSaveActionPill(
+                    icon = Icons.Rounded.LocalGasStation,
+                    label = "Cari di Rute",
+                    active = true,
+                    accent = MaterialTheme.colorScheme.primary,
+                    tag = "preview_along_route_button",
+                    onClick = onOpenAlongRouteSearch
                 )
                 RouteSaveActionPill(
                     icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
@@ -2536,7 +2652,9 @@ private fun ActiveNavigationBottomSheet(
     onStopNavigation: () -> Unit,
     onToggleVoice: () -> Unit,
     onToggleAutoZoom: () -> Unit,
-    onShareEta: () -> Unit = {}
+    onShareEta: () -> Unit = {},
+    onVoiceSearchClick: () -> Unit = {},
+    onOpenAlongRouteSearch: (AlongRouteCategory) -> Unit = {}
 ) {
     val palette = VeloWayTheme.mapPalette
     val autoZoomActive = state.isAutoZoomEnabled && !state.isManualZoomOverride
@@ -2778,6 +2896,84 @@ private fun ActiveNavigationBottomSheet(
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+            }
+
+            // Row 3: Quick Along-Route Stops (SPBU / Masjid / Makan) + Voice Search
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = onVoiceSearchClick,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(11.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("nav_voice_search_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Cari alamat dengan suara",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Suara",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                val quickAlongCategories = listOf(
+                    Triple(AlongRouteCategory.FUEL, Icons.Rounded.LocalGasStation, AmberAlert),
+                    Triple(AlongRouteCategory.MOSQUE, Icons.Rounded.Mosque, Color(0xFF14B8A6)),
+                    Triple(AlongRouteCategory.FOOD, Icons.Rounded.Restaurant, Color(0xFFFB7185))
+                )
+                quickAlongCategories.forEach { (cat, icon, accent) ->
+                    Surface(
+                        onClick = { onOpenAlongRouteSearch(cat) },
+                        color = accent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("nav_along_${cat.name.lowercase()}_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = "Cari ${cat.label} di sepanjang rute",
+                                tint = accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = cat.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }

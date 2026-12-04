@@ -461,4 +461,156 @@ class NavigationFeaturesTest {
         assertEquals(k1, k2)
         assertFalse(k1 == kDifferent)
     }
+
+    @Test
+    fun alongRouteFinder_ranksFuelMosqueFoodAheadAndFiltersBehindOrFarOffRoute() {
+        val start = LatLon(-7.2680, 112.7410)
+        val mid = LatLon(-7.2630, 112.7410) // ~556m north
+        val end = LatLon(-7.2580, 112.7410) // ~1112m north
+        val route = ComputedRoute(
+            id = "along_test",
+            label = "Rute Utama",
+            destinationName = "Tujuan Utara",
+            destinationAddress = "Surabaya",
+            polyline = listOf(start, mid, end),
+            steps = listOf(
+                RouteStep(0, start.lat, start.lon, ManeuverType.START, "Jl. Basuki Rahmat", 556.0, 60, "Mulai"),
+                RouteStep(1, mid.lat, mid.lon, ManeuverType.STRAIGHT, "Jl. Tunjungan", 556.0, 60, "Lurus"),
+                RouteStep(2, end.lat, end.lon, ManeuverType.ARRIVE, "Tujuan", 0.0, 40, "Tiba")
+            ),
+            totalDistanceMeters = 1112.0,
+            estimatedDurationSeconds = 90,
+            avoidsHazardCount = 0
+        )
+
+        val vehiclePos = LatLon(-7.2670, 112.7410)
+        val pois = listOf(
+            com.example.map.OfflinePoi("p_fuel_near", "SPBU Pertamina Basuki", PoiCategory.FUEL, "Jl. Basuki Rahmat", -7.2650, 112.7413, "surabaya_center"),
+            com.example.map.OfflinePoi("p_mosque_mid", "Masjid Al-Falah", PoiCategory.MOSQUE, "Jl. Tunjungan", -7.2610, 112.7415, "surabaya_center"),
+            com.example.map.OfflinePoi("p_food_ahead", "Depot Rawon", PoiCategory.FOOD, "Jl. Embong", -7.2595, 112.7414, "surabaya_center"),
+            com.example.map.OfflinePoi("p_behind", "SPBU Lama Belakang", PoiCategory.FUEL, "Jl. Selatan", -7.2710, 112.7410, "surabaya_center"),
+            com.example.map.OfflinePoi("p_far_off", "Masjid Jauh", PoiCategory.MOSQUE, "Luar Rute", -7.2630, 112.7700, "surabaya_center")
+        )
+
+        val allAhead = com.example.map.AlongRouteFinder.findAlongRoute(
+            route = route,
+            vehiclePosition = vehiclePos,
+            category = com.example.map.AlongRouteCategory.ALL,
+            offlinePois = pois
+        )
+
+        assertEquals(listOf("p_fuel_near", "p_mosque_mid", "p_food_ahead"), allAhead.map { it.id })
+        assertTrue(allAhead[0].aheadDistanceMeters < allAhead[1].aheadDistanceMeters)
+        assertTrue(allAhead.all { it.detourMeters <= 1500.0 })
+
+        val mosqueOnly = com.example.map.AlongRouteFinder.findAlongRoute(
+            route = route,
+            vehiclePosition = vehiclePos,
+            category = com.example.map.AlongRouteCategory.MOSQUE,
+            offlinePois = pois
+        )
+        assertEquals(listOf("p_mosque_mid"), mosqueOnly.map { it.id })
+    }
+
+    @Test
+    fun detectTollRoadNamesFromSteps_detectsIndonesianTollAndFlyoverNames() {
+        val steps = listOf(
+            com.example.map.OsrmStepDto(
+                distance = 200.0,
+                duration = 20.0,
+                name = "Jl. Gatot Subroto",
+                maneuver = com.example.map.OsrmManeuverDto(type = "depart"),
+                geometry = com.example.map.OsrmGeometryDto(listOf(listOf(106.82, -6.23), listOf(106.83, -6.23)))
+            ),
+            com.example.map.OsrmStepDto(
+                distance = 1200.0,
+                duration = 60.0,
+                name = "Jalan Tol Dalam Kota",
+                maneuver = com.example.map.OsrmManeuverDto(type = "on ramp"),
+                geometry = com.example.map.OsrmGeometryDto(listOf(listOf(106.83, -6.23), listOf(106.84, -6.23)))
+            ),
+            com.example.map.OsrmStepDto(
+                distance = 800.0,
+                duration = 45.0,
+                name = "JLNT Casablanca",
+                maneuver = com.example.map.OsrmManeuverDto(type = "continue"),
+                geometry = com.example.map.OsrmGeometryDto(listOf(listOf(106.84, -6.23), listOf(106.85, -6.23)))
+            )
+        )
+        val detected = com.example.map.detectTollRoadNamesFromSteps(
+            listOf(com.example.map.OsrmLegDto(distance = 2200.0, duration = 125.0, steps = steps))
+        )
+        assertEquals(listOf("Jalan Tol Dalam Kota", "JLNT Casablanca"), detected)
+    }
+
+    @Test
+    fun userPreferences_avoidTollsDoesNotCountAsLayerFilter() {
+        val prefs = UserPreferences(avoidTolls = true)
+        assertTrue(prefs.avoidTolls)
+        assertEquals(0, prefs.activeLayerFilterCount)
+    }
+
+    @Test
+    fun myLocationFocusCamera_centersOnVehicleAndZoomsInFromOverview() {
+        val vehiclePos = LatLon(-5.1476, 119.4125)
+        val cam = com.example.ui.computeMyLocationFocusCameraState(
+            vehiclePosition = vehiclePos,
+            vehicleBearingDeg = 45f,
+            currentZoom = 0.85f,
+            is3DMode = true,
+            currentFocusNonce = 10L
+        )
+        assertEquals(vehiclePos.lat, cam.centerLat, 1e-6)
+        assertEquals(vehiclePos.lon, cam.centerLon, 1e-6)
+        assertEquals(1.85f, cam.zoom, 0.01f)
+        assertEquals(42f, cam.pitchDeg, 0.1f)
+        assertEquals(45f, cam.bearingDeg, 0.1f)
+        assertEquals(11L, cam.focusNonce)
+
+        val closeCam = com.example.ui.computeMyLocationFocusCameraState(
+            vehiclePosition = vehiclePos,
+            vehicleBearingDeg = 45f,
+            currentZoom = 2.0f,
+            is3DMode = false,
+            currentFocusNonce = 11L
+        )
+        assertEquals(2.0f, closeCam.zoom, 0.01f)
+        assertEquals(0f, closeCam.pitchDeg, 0.1f)
+        assertEquals(0f, closeCam.bearingDeg, 0.1f)
+    }
+
+    @Test
+    fun isCameraFocusedOnVehicle_detectsPannedZoomedOutAndCenteredStates() {
+        val vehiclePos = LatLon(-5.1476, 119.4125)
+        val focusedState = NavUiState(
+            vehiclePosition = vehiclePos,
+            isFollowingVehicle = true,
+            isRouteOverview = false,
+            activeInfoCard = com.example.ui.MapPointInfoCard.MyLocation,
+            camera = com.example.map.MapCamera3D(
+                centerLat = vehiclePos.lat,
+                centerLon = vehiclePos.lon,
+                zoom = 1.85f
+            )
+        )
+        assertTrue(com.example.ui.isCameraFocusedOnVehicle(focusedState))
+
+        // User panned away while card was open -> should re-center instead of closing
+        val pannedState = focusedState.copy(
+            isFollowingVehicle = false,
+            camera = focusedState.camera.copy(centerLat = -5.1350, centerLon = 119.4200)
+        )
+        assertFalse(com.example.ui.isCameraFocusedOnVehicle(pannedState))
+
+        // User zoomed far out -> should re-center and zoom in
+        val zoomedOutState = focusedState.copy(
+            camera = focusedState.camera.copy(zoom = 0.90f)
+        )
+        assertFalse(com.example.ui.isCameraFocusedOnVehicle(zoomedOutState))
+
+        // User was in route overview -> should exit overview and re-center
+        val overviewState = focusedState.copy(isRouteOverview = true)
+        assertFalse(com.example.ui.isCameraFocusedOnVehicle(overviewState))
+    }
 }
+

@@ -692,6 +692,7 @@ private fun DrawScope.drawPoiMarker(
         com.example.map.PoiCategory.HOSPITAL -> HazardRed
         com.example.map.PoiCategory.MALL -> Color(0xFFA855F7)
         com.example.map.PoiCategory.STATION -> PoliceBlue
+        com.example.map.PoiCategory.MOSQUE -> Color(0xFF14B8A6)
         else -> NeonMint
     }
     if (isSelected) {

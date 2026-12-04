@@ -246,4 +246,93 @@ class OfflineRouterTest {
             db.close()
         }
     }
+
+    @Test
+    fun motorAndAvoidTollsRouting_excludesTollAndFlyoverEdgesWhileCarUsesTollsWhenAllowed() {
+        val pack = OfflineCityPackCatalog.getPack("surabaya_center")
+        val start = pack.nodeMap["n_0_0"]!!
+        val end = pack.nodeMap["n_4_4"]!!
+        val origin = LatLon(start.lat, start.lon)
+        val destination = LatLon(end.lat, end.lon)
+
+        val carWithTolls = OfflineRouter.findRoutes(
+            pack = pack,
+            origin = origin,
+            destination = destination,
+            destinationName = "Sudut Timur",
+            destinationAddress = "Surabaya",
+            hazards = emptyList(),
+            avoidHazards = false,
+            vehicleAvatar = VehicleAvatar.CAR,
+            avoidTolls = false
+        ).first()
+
+        val carAvoidTolls = OfflineRouter.findRoutes(
+            pack = pack,
+            origin = origin,
+            destination = destination,
+            destinationName = "Sudut Timur",
+            destinationAddress = "Surabaya",
+            hazards = emptyList(),
+            avoidHazards = false,
+            vehicleAvatar = VehicleAvatar.CAR,
+            avoidTolls = true
+        ).first()
+
+        val busAvoidTolls = OfflineRouter.findRoutes(
+            pack = pack,
+            origin = origin,
+            destination = destination,
+            destinationName = "Sudut Timur",
+            destinationAddress = "Surabaya",
+            hazards = emptyList(),
+            avoidHazards = false,
+            vehicleAvatar = VehicleAvatar.BUS,
+            avoidTolls = true
+        ).first()
+
+        val motorAutoNoTolls = OfflineRouter.findRoutes(
+            pack = pack,
+            origin = origin,
+            destination = destination,
+            destinationName = "Sudut Timur",
+            destinationAddress = "Surabaya",
+            hazards = emptyList(),
+            avoidHazards = false,
+            vehicleAvatar = VehicleAvatar.MOTOR,
+            avoidTolls = false
+        ).first()
+
+        assertTrue("Car with tolls enabled should take expressway toll edge", carWithTolls.usesTollRoad)
+        assertTrue(carWithTolls.tollRoadNames.any { it.contains("Tol", ignoreCase = true) })
+
+        assertFalse("Car with avoidTolls=true must avoid toll edges", carAvoidTolls.usesTollRoad)
+        assertTrue(carAvoidTolls.steps.none { it.roadName.contains("Tol", ignoreCase = true) })
+
+        assertFalse("Bus with avoidTolls=true must avoid toll edges", busAvoidTolls.usesTollRoad)
+        assertTrue(busAvoidTolls.steps.none { it.roadName.contains("Tol", ignoreCase = true) })
+
+        assertFalse("Motor must automatically avoid toll edges even when avoidTolls=false", motorAutoNoTolls.usesTollRoad)
+        assertTrue(motorAutoNoTolls.steps.none { it.roadName.contains("Tol", ignoreCase = true) })
+        assertTrue(motorAutoNoTolls.accessSummary.contains("Bebas Tol", ignoreCase = true))
+    }
+
+    @Test
+    fun allCityPacks_includeMosqueAndFoodPoisForAlongRouteSearch() {
+        OfflineCityPackCatalog.allPacks.forEach { pack ->
+            assertTrue(
+                "Expected at least one MOSQUE POI in ${pack.name}",
+                pack.pois.any { it.category == PoiCategory.MOSQUE }
+            )
+            assertTrue(
+                "Expected at least one FUEL POI in ${pack.name}",
+                pack.pois.any { it.category == PoiCategory.FUEL }
+            )
+            assertTrue(
+                "Expected at least one FOOD POI in ${pack.name}",
+                pack.pois.any { it.category == PoiCategory.FOOD }
+            )
+        }
+    }
 }
+

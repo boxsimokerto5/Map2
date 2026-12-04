@@ -71,9 +71,23 @@ private interface OsrmApiService {
         @Query("steps") steps: Boolean = true,
         @Query("geometries") geometries: String = "geojson",
         @Query("overview") overview: String = "full",
-        @Query("alternatives") alternatives: Boolean = true
+        @Query("alternatives") alternatives: Boolean = true,
+        @Query("exclude") exclude: String? = null
     ): OsrmRouteResponse
 }
+
+internal fun detectTollRoadNamesFromSteps(legs: List<OsrmLegDto>): List<String> = legs
+    .asSequence()
+    .flatMap { it.steps.asSequence() }
+    .mapNotNull { step ->
+        val candidate = listOfNotNull(
+            step.name.trim().takeIf { it.isNotEmpty() },
+            step.ref?.trim()?.takeIf { it.isNotEmpty() }
+        ).joinToString(" ")
+        candidate.takeIf { it.isNotEmpty() && TOLL_OR_FLYOVER_ROAD_REGEX.containsMatchIn(it) }
+    }
+    .distinct()
+    .toList()
 
 internal data class OsrmRawNode(
     val point: LatLon,
@@ -170,7 +184,8 @@ class OsrmRoutingRepository(private val context: Context) {
         destinationName: String,
         destinationAddress: String,
         hazards: List<HazardReportEntity>,
-        vehicleAvatar: VehicleAvatar
+        vehicleAvatar: VehicleAvatar,
+        avoidTolls: Boolean = false
     ): List<ComputedRoute> = withContext(Dispatchers.IO) {
         if (!isNetworkAvailable()) return@withContext emptyList()
 
@@ -183,26 +198,37 @@ class OsrmRoutingRepository(private val context: Context) {
             String.format(Locale.US, "%.6f,%.6f", pt.lon, pt.lat)
         }
         val requestAlternatives = waypoints.isEmpty()
+        val effectiveAvoidTolls = avoidTolls || vehicleAvatar == VehicleAvatar.MOTOR
 
-        // Try primary OSRM router, then fall back automatically to FOSSGIS OSM OSRM mirror
-        val primaryResp = runCatching {
-            primaryApi.getRoutes(
-                profile = "driving",
-                coordinates = coordsParam,
-                alternatives = requestAlternatives
-            )
-        }.getOrNull()?.takeIf { it.code.equals("Ok", ignoreCase = true) && it.routes.isNotEmpty() }
+        suspend fun queryOsrmWithExclude(excludeParam: String?): OsrmRouteResponse? {
+            val primaryResp = runCatching {
+                primaryApi.getRoutes(
+                    profile = "driving",
+                    coordinates = coordsParam,
+                    alternatives = requestAlternatives,
+                    exclude = excludeParam
+                )
+            }.getOrNull()?.takeIf { it.code.equals("Ok", ignoreCase = true) && it.routes.isNotEmpty() }
 
-        val response = primaryResp ?: runCatching {
-            backupApi.getRoutes(
-                profile = "driving",
-                coordinates = coordsParam,
-                alternatives = requestAlternatives
-            )
-        }.getOrNull()?.takeIf { it.code.equals("Ok", ignoreCase = true) && it.routes.isNotEmpty() }
-            ?: return@withContext emptyList()
+            return primaryResp ?: runCatching {
+                backupApi.getRoutes(
+                    profile = "driving",
+                    coordinates = coordsParam,
+                    alternatives = requestAlternatives,
+                    exclude = excludeParam
+                )
+            }.getOrNull()?.takeIf { it.code.equals("Ok", ignoreCase = true) && it.routes.isNotEmpty() }
+        }
 
-        response.routes.take(2).mapIndexedNotNull { idx, dto ->
+        val response = if (effectiveAvoidTolls) {
+            queryOsrmWithExclude("toll")
+                ?: queryOsrmWithExclude("motorway")
+                ?: queryOsrmWithExclude(null)
+        } else {
+            queryOsrmWithExclude(null)
+        } ?: return@withContext emptyList()
+
+        val converted = response.routes.take(3).mapIndexedNotNull { idx, dto ->
             convertOsrmRoute(
                 dto = dto,
                 index = idx,
@@ -210,8 +236,15 @@ class OsrmRoutingRepository(private val context: Context) {
                 destinationName = destinationName,
                 destinationAddress = destinationAddress,
                 hazards = hazards,
-                vehicleAvatar = vehicleAvatar
+                vehicleAvatar = vehicleAvatar,
+                effectiveAvoidTolls = effectiveAvoidTolls
             )
+        }
+
+        if (effectiveAvoidTolls) {
+            converted.sortedBy { it.usesTollRoad }.take(2)
+        } else {
+            converted.take(2)
         }
     }
 
@@ -222,7 +255,8 @@ class OsrmRoutingRepository(private val context: Context) {
         destinationName: String,
         destinationAddress: String,
         hazards: List<HazardReportEntity>,
-        vehicleAvatar: VehicleAvatar
+        vehicleAvatar: VehicleAvatar,
+        effectiveAvoidTolls: Boolean
     ): ComputedRoute? {
         val legs = dto.legs
         val rawNodes = buildDedupedOsrmRouteNodes(legs)
@@ -250,6 +284,8 @@ class OsrmRoutingRepository(private val context: Context) {
                     instruction = if (i == fallbackCoords.lastIndex) "Tiba di $destinationName" else "Ikuti rute OSM"
                 )
             }
+            val tollNames = detectTollRoadNamesFromSteps(legs)
+            val usesToll = tollNames.isNotEmpty()
             return ComputedRoute(
                 id = "osrm_$index",
                 label = if (index == 0) "Rute OSM Terbaik" else "Alternatif OSM",
@@ -261,7 +297,9 @@ class OsrmRoutingRepository(private val context: Context) {
                 estimatedDurationSeconds = dto.duration.roundToInt().coerceAtLeast(30),
                 avoidsHazardCount = 0,
                 isAlternate = index > 0,
-                accessSummary = "${vehicleAvatar.shortLabel} • OpenStreetMap"
+                accessSummary = buildOsrmAccessSummary(vehicleAvatar, effectiveAvoidTolls, usesToll),
+                usesTollRoad = usesToll,
+                tollRoadNames = tollNames
             )
         }
 
@@ -334,6 +372,8 @@ class OsrmRoutingRepository(private val context: Context) {
         }
 
         val routeHazards = collectHazardsAlongPolyline(polyline, hazards)
+        val tollNames = detectTollRoadNamesFromSteps(legs)
+        val usesToll = tollNames.isNotEmpty()
         val label = when {
             index > 0 -> "Alternatif OSM"
             waypoints.isNotEmpty() -> "Rute OSM (${waypoints.size} Singgah)"
@@ -351,11 +391,25 @@ class OsrmRoutingRepository(private val context: Context) {
             estimatedDurationSeconds = totalDurationSec,
             avoidsHazardCount = 0,
             isAlternate = index > 0,
-            accessSummary = "${vehicleAvatar.shortLabel} • OpenStreetMap",
+            accessSummary = buildOsrmAccessSummary(vehicleAvatar, effectiveAvoidTolls, usesToll),
             usesAlleyShortcut = false,
+            usesTollRoad = usesToll,
+            tollRoadNames = tollNames,
             stopEtas = stopEtas,
             routeHazards = routeHazards
         )
+    }
+
+    private fun buildOsrmAccessSummary(
+        vehicleAvatar: VehicleAvatar,
+        effectiveAvoidTolls: Boolean,
+        usesToll: Boolean
+    ): String = when {
+        vehicleAvatar == VehicleAvatar.MOTOR && !usesToll -> "Bebas Tol (Motor) • OSM"
+        vehicleAvatar == VehicleAvatar.MOTOR && usesToll -> "Melalui Tol (Alternatif) • OSM"
+        usesToll -> "${vehicleAvatar.shortLabel} • Via Jalan Tol • OSM"
+        effectiveAvoidTolls -> "${vehicleAvatar.shortLabel} • Bebas Tol • OSM"
+        else -> "${vehicleAvatar.shortLabel} • OpenStreetMap"
     }
 
     private fun collectHazardsAlongPolyline(
